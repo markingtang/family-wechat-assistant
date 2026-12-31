@@ -1,0 +1,376 @@
+"""Independent per-person workers. A new profile never starts polling by itself."""
+
+import secrets
+import threading
+import time
+from . import photos
+from .instance import Lease
+from .providers import ModelClient, Failure, Problem, profile
+from .wechat import WeChat, HOME, incoming, split_text, STOP_WORDS
+
+
+class Pairing:
+    def __init__(self, service):
+        self.service = service
+        self.lock = threading.RLock()
+        self.flows = {}
+
+    def start(self, person, rev):
+        service = self.service
+        if service.store.demo:
+            raise Problem("演示模式只使用虚构账号。")
+        row = service.store.detail(person)
+        if row["bound"] or row["enabled"] or row["revision"] != rev:
+            raise Problem("请刷新后检查该成员的绑定。")
+        key = secrets.token_hex(12)
+        with self.lock:
+            self.flows[person] = dict(key=key, state="loading", time=time.monotonic())
+        threading.Thread(target=self._run, args=(person, rev, key), daemon=True).start()
+        return dict(key=key)
+
+    def status(self, person, key):
+        with self.lock:
+            active = self.flows.get(person)
+            if not active or key != active["key"]:
+                raise Problem("本次绑定已结束。")
+            return dict(active)
+
+    def cancel(self, person, key=None):
+        with self.lock:
+            if person in self.flows and (key is None or self.flows[person]["key"] == key):
+                self.flows.pop(person, None)
+
+    def _run(self, person, rev, key):
+        def update(state, matrix=None):
+            with self.lock:
+                if self.service.closed.is_set():
+                    return False
+                item = self.flows.get(person)
+                if not item or item["key"] != key:
+                    return False
+                item["state"] = state
+                if matrix:
+                    item["matrix"] = matrix
+                if state not in ("waiting", "confirming"):
+                    item.pop("matrix", None)
+                return True
+
+        try:
+            token, matrix = self.service.wx.code()
+            base = HOME
+            until = time.monotonic() + 238
+            if not update("waiting", matrix):
+                return
+            while time.monotonic() < until and not self.service.closed.wait(1):
+                with self.lock:
+                    if self.flows.get(person, {}).get("key") != key:
+                        return
+                state, data = self.service.wx.scan(base, token)
+                if state == "confirmed":
+                    with self.lock:
+                        if (
+                            self.flows.get(person, {}).get("key") != key
+                            or self.service.closed.is_set()
+                            or time.monotonic() >= until
+                        ):
+                            update("expired")
+                            return
+                        self.service.store.bind(person, rev, data)
+                        update("confirmed")
+                    return
+                if state == "expired" or not update(state):
+                    break
+                base = data
+            update("expired")
+        except Exception as exc:
+            with self.lock:
+                if update("error"):
+                    self.flows[person]["message"] = (
+                        str(exc) if isinstance(exc, Problem) else "微信绑定没有完成，请重试。"
+                    )
+
+
+class FamilyService:
+    def __init__(self, store, *, wx=None, model=None, download=photos.fetch_photo, host=None):
+        self.store = store
+        self.wx = wx or WeChat()
+        self.model = model or ModelClient()
+        self.download = download
+        self.host = host
+        self.photos = photos.available()
+        self.closed = threading.Event()
+        self.pair = Pairing(self)
+        self.guard = threading.RLock()
+        self.workers = {}
+        self.lookup = set()
+        self.auto = False
+
+    def begin(self):
+        self.auto = True
+        self._sync()
+
+    def _sync(self):
+        if not self.auto or self.closed.is_set() or self.store.demo:
+            return
+        with self.guard:
+            for person, gen in self.store.active():
+                if person in self.workers:
+                    continue
+                worker = threading.Thread(target=self._run, args=(person, gen), daemon=True)
+                self.workers[person] = worker
+                worker.start()
+
+    def close(self):
+        self.closed.set()
+        # Long polls may still be unwinding. They are unable to commit or send.
+        with self.pair.lock:
+            self.pair.flows.clear()
+        with self.guard:
+            if not self.workers:
+                self.store.close()
+
+    def valid(self, person, gen):
+        return not self.closed.is_set() and self.store.current(person, gen)
+
+    def _run(self, person, gen):
+        ticket = None
+        try:
+            initial = self.store.runtime(person, gen)
+            if not initial:
+                return
+            try:
+                ticket = Lease("bot:" + initial["binding"]["bot"])
+            except Problem:
+                self.store.mark(person, gen, "session", stop=True)
+                return
+            delay = 1
+            while self.valid(person, gen):
+                try:
+                    self.cycle(person, gen)
+                    delay = 1
+                    self.closed.wait(0.35)
+                except Exception as exc:
+                    if not self.valid(person, gen):
+                        return
+                    if isinstance(exc, Failure) and exc.code == "auth":
+                        self.store.mark(person, gen, "session", stop=True)
+                        return
+                    self.store.mark(person, gen, "offline")
+                    self.closed.wait(delay)
+                    delay = min(delay * 2, 30)
+        finally:
+            if ticket:
+                ticket.close()
+            with self.guard:
+                self.workers.pop(person, None)
+            if not self.closed.is_set():
+                self._sync()
+            else:
+                with self.guard:
+                    if not self.workers:
+                        self.store.close()
+
+    def cycle(self, person, gen):
+        if not self.valid(person, gen):
+            return
+        self.drain(person, gen)
+        d = self.store.runtime(person, gen)
+        if not d or not self.valid(person, gen):
+            return
+        b = d["binding"]
+        if self.store.reserved(b["bot"], b["peer"]):
+            self.store.mark(person, gen, "session", stop=True)
+            return
+        cursor, raw = self.wx.poll(b, d["cursor"])
+        if not self.valid(person, gen):
+            return
+        batch = []
+        for m in raw:
+            event = incoming(m, b, d["cfg"])
+            if event:
+                batch.append(event)
+        self.store.ingest(person, gen, cursor, batch)
+        self.store.mark(person, gen, "online")
+        self.drain(person, gen)
+
+    def drain(self, person, gen):
+        while self.valid(person, gen):
+            turn = self.store.take(person, gen)
+            if not turn:
+                break
+            source, event, d = turn
+            try:
+                self._reply(person, gen, source, event, d)
+            except Exception as exc:
+                if not self.valid(person, gen):
+                    return
+                code = exc.code if isinstance(exc, Failure) else "failure"
+                self.store.abandon(person, gen, source, code)
+                if code in ("quota", "auth", "invalid", "rate"):
+                    self.store.mark(person, gen, code, stop=True)
+                    break
+
+    def _reply(self, person, gen, source, event, d):
+        cfg = d["cfg"]
+        b = d["binding"]
+        if not self.valid(person, gen):
+            return
+        if b["peer"] != event["peer"] or b["bot"] != event["bot"]:
+            raise Failure("invalid")
+        text = event["text"]
+        if text in STOP_WORDS:
+            self.store.mark(person, gen, "revoked", stop=True)
+            return
+        photo = None
+        if event.get("image"):
+            if not cfg["images"] or not self.photos:
+                raise Failure("unsupported")
+            try:
+                photo = self.download(event["image"])
+            except Exception:
+                self.store.abandon(person, gen, source, "media")
+                return
+        if not self.valid(person, gen):
+            return
+        local = None
+        if not photo:
+            if event.get("typed", True):
+                local = self.store.memory_command(person, gen, text)
+            elif text.startswith(("记住：", "记住:")) or text in (
+                "清空记忆",
+                "清空上下文",
+                "查看记忆",
+            ):
+                local = "为了避免听错，请把这条记忆指令用文字再发一次。"
+        if local is not None:
+            text, answer, tokens = "", local, 0
+        else:
+            text = text or "请帮我看一下这张图片。"
+            answer, tokens = self.model.generate(cfg, text, d["turns"], photo)
+        if not self.valid(person, gen):
+            return
+        parts = split_text(answer)
+        if not self.store.plan(
+            person, gen, source, text, answer, parts, tokens, is_model=local is None
+        ):
+            return
+        for index, part in enumerate(parts):
+            if not self.valid(person, gen):
+                return
+            try:
+                status = self.wx.send(b, event["context"], source, index, part)
+                if status == "accepted":
+                    if self.store.receipt(person, gen, source, index, part):
+                        continue
+                    status = "uncertain"
+            except Exception:
+                status = "uncertain"
+            self.store.abandon(
+                person, gen, source, "rejected" if status == "rejected" else "uncertain"
+            )
+            break
+
+    def models(self, person, rev, connection=None):
+        if self.store.demo:
+            return ["demo-light", "demo-plus"]
+        with self.guard:
+            if person in self.lookup or len(self.lookup) >= 3:
+                raise Problem("正在获取可用模型，请稍等。")
+            self.lookup.add(person)
+        try:
+            old = self.store.config(person, rev) if person else {}
+            if connection is not None:
+                if not isinstance(connection, dict):
+                    raise Problem("请填入完整连接。")
+                fields = {
+                    k: connection[k]
+                    for k in ("provider", "base", "secret", "forgetKey")
+                    if k in connection
+                }
+                data = profile({"name": "连接验证", **fields}, old, self.store.sponsor)
+            else:
+                data = old
+            if not data.get("base") or not (
+                data.get("secret") or data.get("provider") in ("local", "sponsor")
+            ):
+                raise Problem("请先填写该 API 的地址或密钥。")
+            values = self.model.models(data)
+            if person:
+                self.store.config(person, rev)
+            return values
+        finally:
+            with self.guard:
+                self.lookup.discard(person)
+
+    def execute(self, req):
+        """Use the same strict, allow-listed RPC in the native and standalone clients."""
+        if self.closed.is_set() or not isinstance(req, dict):
+            raise Problem("管理页已关闭，请重新打开。")
+        op = req.get("action")
+        person = req.get("id", "")
+        rev = req.get("revision", 0)
+        if not isinstance(person, str) or type(rev) is not int:
+            raise Problem("请重新打开设置。")
+        if op == "list":
+            return dict(
+                people=self.store.people(),
+                demo=self.store.demo,
+                images=self.photos,
+                sponsor=self.store.sponsor,
+                host=self.host() if self.host else None,
+            )
+        if op == "hostRead" or op == "hostSave":
+            if not self.host:
+                raise Problem("原有助手没有接入。")
+            if op == "hostRead":
+                return self.store.host_memory("default")
+            if req.get("memory") and req.get("memoryOK") is not True:
+                raise Problem("请确认本人同意保存。")
+            if not isinstance(req.get("memory"), str):
+                raise Problem("请输入记忆。")
+            return self.store.host_memory("default", req["memory"], rev)
+        if op == "get":
+            return self.store.detail(person)
+        if op == "save":
+            data = req.get("settings")
+            if not isinstance(data, dict) or (data.get("images") and not self.photos):
+                raise Problem("设置不完整或尚未安装图片支持。")
+            person = self.store.save(person, rev, data)
+            self.pair.cancel(person)
+            return self.store.detail(person)
+        if op == "models":
+            return dict(models=self.models(person, rev, req.get("connection")))
+        if op == "pair":
+            if req.get("confirm") is not True:
+                raise Problem("请先确认绑定对象。")
+            if self.store.demo:
+                self.store.bind(
+                    person,
+                    rev,
+                    dict(bot="example-" + person, peer="demo-" + person, token="sample", base=HOME),
+                )
+                return dict(simulated=True)
+            return self.pair.start(person, rev)
+        if op == "pairStatus":
+            return self.pair.status(person, req.get("key"))
+        if op == "cancelPair":
+            if not req.get("key"):
+                raise Problem("请重新打开绑定页。")
+            self.pair.cancel(person, req["key"])
+            return {}
+        if op in ("start", "pause", "unbind", "clear", "delete"):
+            if op != "pause" and req.get("confirm") is not True:
+                raise Problem("请确认本次操作。")
+            self.store.manage(person, rev, op)
+            self.pair.cancel(person)
+            self._sync()
+            return self.store.detail(person) if op != "delete" else {}
+        raise Problem("当前版本不支持该操作。")
+
+    def dispatch(self, req):
+        try:
+            return dict(ok=True, result=self.execute(req))
+        except Problem as e:
+            return dict(ok=False, message=str(e))
+        except Exception:
+            return dict(ok=False, message="暂时无法处理，请检查本机记录和连接。")

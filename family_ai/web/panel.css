@@ -1,0 +1,784 @@
+/* This component also runs in a host with its own navigation and color scheme. */
+.f-standalone,
+.fa {
+  --f-bg: #f7f9f8;
+  --f-surface: #fff;
+  --f-text: #193730;
+  --f-sub: #566d67;
+  --f-line: #dce7e2;
+  --f-hover: #edf6f2;
+  --f-green: #0c6858;
+  --f-active: #0d6554;
+  --f-tint: #e3f3ec;
+  --f-error: #b53d32;
+  --f-warn: #96530e;
+  --f-caution: #fff1dc;
+  --f-shadow: 0 6px 25px #12342a0c;
+  color-scheme: light;
+  color: var(--f-text);
+  background: var(--f-bg);
+  font:
+    14px/1.55 "Microsoft YaHei UI",
+    "Microsoft YaHei",
+    "PingFang SC",
+    system-ui,
+    sans-serif;
+}
+.f-standalone {
+  margin: 0;
+  display: grid;
+  height: 100dvh;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.f-brand {
+  background: var(--f-surface);
+  border-bottom: 1px solid var(--f-line);
+}
+.f-brand > div {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  max-width: 918px;
+  margin: auto;
+  padding: 16px 24px;
+}
+.f-brand strong {
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  font-size: 19px;
+}
+.f-brand span {
+  margin-left: auto;
+  color: var(--f-sub);
+  font-size: 13px;
+}
+.fa,
+.fa * {
+  box-sizing: border-box;
+  letter-spacing: normal;
+}
+.fa {
+  display: block;
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-color: var(--f-line) var(--f-bg);
+  scrollbar-width: thin;
+  user-select: text;
+}
+.fa[hidden],
+.fa [hidden],
+.fa small:empty,
+.fa .fa-help:empty {
+  display: none !important;
+}
+.fa svg {
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.7;
+  flex: none;
+}
+.fa h1,
+.fa h2,
+.fa p,
+.fa small {
+  padding: 0;
+  margin: 0;
+  text-align: left;
+}
+.fa h1 {
+  font-weight: 700;
+  font-size: 23px;
+  line-height: 1.42;
+  overflow-wrap: anywhere;
+}
+.fa h2 {
+  font-weight: 650;
+  font-size: 16px;
+  line-height: 1.5;
+}
+.fa p,
+.fa small {
+  display: block;
+  color: var(--f-sub);
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.fa small {
+  font-size: 12.5px;
+}
+.fa button,
+.fa input,
+.fa select,
+.fa textarea {
+  font: inherit;
+  line-height: 1.45;
+  min-width: 0;
+  color: inherit;
+  border: 0;
+  box-shadow: none;
+}
+.fa button {
+  cursor: pointer;
+  user-select: none;
+  text-align: center;
+  transition:
+    background-color 0.15s,
+    box-shadow 0.15s,
+    border-color 0.15s;
+  white-space: normal;
+}
+.fa button:focus-visible,
+.fa .fa-toggle input:focus-visible,
+.fa input:focus-visible,
+.fa textarea:focus-visible,
+.fa select:focus-visible {
+  outline: 2px solid #4aaf96;
+  outline-offset: 2px;
+}
+.fa button:disabled,
+.fa input:disabled,
+.fa select:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+.fa .fa-main {
+  width: min(100%, 930px);
+  margin-inline: auto;
+  padding: 30px clamp(18px, 3.6vw, 40px) 28px;
+}
+.fa-header,
+.fa-actions,
+.fa-line,
+.fa-toggle,
+.fa-controls,
+.fa-inline,
+.fa-bottom,
+.fa-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.fa-header,
+.fa-line,
+.fa-bottom,
+.fa-bar,
+.fa-toggle {
+  justify-content: space-between;
+}
+.fa .fa-header {
+  margin-bottom: 26px;
+  min-height: 50px;
+}
+.fa .fa-heading {
+  min-width: 0;
+}
+.fa .fa-heading p {
+  margin-top: 5px;
+}
+.fa .fa-actions {
+  flex-shrink: 0;
+  justify-content: end;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.fa .fa-btn {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 39px;
+  border: 1px solid transparent;
+  padding: 8px 16px;
+  border-radius: 9px;
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 550;
+  background: transparent;
+  gap: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.fa .fa-btn:hover:not(:disabled) {
+  background: var(--f-hover);
+}
+.fa .fa-primary {
+  background: var(--f-green);
+  color: white;
+}
+.fa .fa-primary:hover:not(:disabled) {
+  background: #085448;
+}
+.fa .fa-plain {
+  background: var(--f-surface);
+  border-color: var(--f-line);
+  color: var(--f-active);
+}
+.fa .fa-danger,
+.fa .fa-danger:hover:not(:disabled) {
+  background: #b33933;
+  color: #fff;
+}
+.fa .fa-back {
+  font-size: 13px;
+  min-height: 28px;
+  padding: 0 5px 0 0;
+  margin: 0 0 12px -3px;
+  gap: 3px;
+  color: var(--f-active);
+}
+.fa .fa-link {
+  font-size: 13px;
+  color: var(--f-sub);
+  padding: 6px 9px;
+  min-height: 32px;
+}
+.fa .fa-red {
+  color: var(--f-error);
+}
+.fa .fa-btn svg {
+  width: 17px;
+  height: 17px;
+}
+.fa .fa-block {
+  margin-bottom: 23px;
+}
+.fa .fa-bar {
+  margin-bottom: 10px;
+}
+.fa .fa-roster,
+.fa .fa-rows,
+.fa .fa-form,
+.fa .fa-live {
+  border-radius: 15px;
+  background: var(--f-surface);
+  border: 1px solid var(--f-line);
+}
+.fa .fa-roster,
+.fa .fa-rows {
+  overflow: hidden;
+}
+.fa .fa-live {
+  padding: 18px 22px;
+  margin-bottom: 23px;
+}
+.fa .fa-line {
+  gap: 13px;
+  min-height: 44px;
+}
+.fa .fa-line > svg,
+.fa .fa-row > svg:first-child {
+  color: var(--f-active);
+  width: 23px;
+  height: 23px;
+}
+.fa .fa-usage {
+  display: block;
+  border-top: 1px solid var(--f-line);
+  margin-top: 15px;
+  padding-top: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.fa .fa-alert {
+  color: var(--f-warn);
+  margin-top: 7px;
+}
+.fa .fa-person,
+.fa .fa-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  background: var(--f-surface);
+  text-align: left;
+  gap: 15px;
+  padding: 20px 22px;
+  width: 100%;
+  max-width: 100%;
+  border-radius: 0;
+}
+.fa .fa-row {
+  padding: 18px 22px;
+}
+.fa .fa-person + .fa-person,
+.fa .fa-row + .fa-row {
+  border-top: 1px solid var(--f-line);
+}
+.fa .fa-person:hover,
+.fa .fa-row:hover {
+  background: var(--f-hover);
+}
+.fa .fa-person:focus-visible,
+.fa .fa-row:focus-visible {
+  outline-offset: -3px;
+}
+.fa .fa-person > svg:last-child,
+.fa .fa-row > svg:last-child {
+  color: var(--f-sub);
+  width: 18px;
+}
+.fa .fa-person:hover > svg:last-child {
+  transform: translateX(2px);
+  transition: transform 0.16s;
+}
+.fa .fa-avatar {
+  height: 44px;
+  width: 44px;
+  border-radius: 50%;
+  background: var(--f-tint);
+  color: var(--f-active);
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  font-weight: 600;
+}
+.fa .fa-avatar.fa-home {
+  background: var(--f-green);
+  color: #fff;
+  border-radius: 13px;
+}
+.fa .fa-avatar svg {
+  width: 23px;
+  height: 23px;
+}
+.fa .fa-desc {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+.fa .fa-desc strong {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+  font-weight: 600;
+}
+.fa .fa-person .fa-desc strong {
+  font-size: 16px;
+}
+.fa .fa-desc small {
+  margin-top: 3px;
+}
+.fa .fa-hostflag {
+  display: inline-block;
+  vertical-align: middle;
+  font-size: 11px;
+  color: var(--f-sub);
+  border: 1px solid var(--f-line);
+  border-radius: 5px;
+  margin: -2px 0 0 9px;
+  padding: 1px 5px;
+  font-weight: 400;
+}
+.fa .fa-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 6px;
+  color: var(--f-sub);
+  background: var(--f-bg);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 5px 9px;
+  flex: none;
+  max-width: 185px;
+  line-height: 1.5;
+  text-align: left;
+}
+.fa .fa-state.on {
+  color: var(--f-active);
+  background: var(--f-tint);
+}
+.fa .fa-state.warn,
+.fa .fa-demo {
+  color: var(--f-warn);
+  background: var(--f-caution);
+}
+.fa .fa-state:before {
+  display: inline-block;
+  content: "";
+  height: 6px;
+  width: 6px;
+  background: currentColor;
+  border-radius: 50%;
+  flex: none;
+}
+.fa .fa-form {
+  padding: 20px 22px;
+}
+.fa .fa-form > .fa-field + .fa-field,
+.fa .fa-form > .fa-split:not(:first-child),
+.fa .fa-form > .fa-split + .fa-field,
+.fa .fa-form > .fa-split ~ .fa-field {
+  margin-top: 15px;
+}
+.fa .fa-field {
+  min-width: 0;
+}
+.fa .fa-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 17px;
+}
+.fa .fa-label {
+  font-weight: 600;
+  font-size: 13px;
+  margin-bottom: 7px;
+}
+.fa .fa-input {
+  width: 100%;
+  min-width: 0;
+  color: var(--f-text);
+  background: var(--f-surface);
+  border: 1px solid var(--f-line);
+  border-radius: 8px;
+  padding: 9px 11px;
+  font-size: 14px;
+  min-height: 41px;
+  outline: none;
+  user-select: text;
+}
+.fa .fa-input::placeholder {
+  color: var(--f-sub);
+  opacity: 0.8;
+}
+.fa select.fa-input {
+  appearance: auto;
+  cursor: pointer;
+  padding-right: 8px;
+}
+.fa .fa-form > select.fa-input {
+  margin-top: 12px;
+}
+.fa .fa-inline {
+  gap: 8px;
+}
+.fa .fa-inline .fa-btn {
+  padding: 7px 11px;
+  min-height: 41px;
+  font-size: 13px;
+}
+.fa textarea.fa-input {
+  resize: vertical;
+  min-height: 122px;
+  display: block;
+  line-height: 1.7;
+}
+.fa .fa-toggle {
+  cursor: pointer;
+  padding: 13px 0;
+  gap: 14px;
+}
+.fa .fa-toggle:first-child {
+  padding-top: 0;
+}
+.fa .fa-toggle:last-child {
+  padding-bottom: 0;
+}
+.fa .fa-toggle + .fa-toggle {
+  border-top: 1px solid var(--f-line);
+}
+.fa .fa-toggle strong {
+  font-size: 14px;
+  font-weight: 500;
+}
+.fa .fa-toggle input {
+  appearance: auto;
+  accent-color: var(--f-active);
+  width: 18px;
+  height: 18px;
+  flex: none;
+  cursor: pointer;
+  margin: 0;
+}
+.fa .fa-count {
+  text-align: right;
+  margin: 4px 0 0;
+  font-size: 12px;
+}
+.fa .fa-help {
+  margin-top: 7px;
+}
+.fa .fa-hint,
+.fa .fa-demo {
+  padding: 11px 14px;
+  border-radius: 9px;
+  font-size: 13px;
+  margin: 15px 0;
+}
+.fa .fa-hint {
+  background: var(--f-tint);
+  color: var(--f-active);
+}
+.fa .fa-footnote {
+  display: flex;
+  align-items: flex-start;
+  color: var(--f-sub);
+  gap: 8px;
+  font-size: 13px;
+}
+.fa .fa-controls {
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-left: -7px;
+}
+.fa .fa-empty {
+  text-align: center;
+  padding: 38px 20px;
+}
+.fa .fa-empty strong {
+  display: block;
+  font-size: 17px;
+  margin: 13px 0 5px;
+}
+.fa .fa-empty p {
+  text-align: center;
+}
+.fa .fa-bottom {
+  position: sticky;
+  bottom: -1px;
+  min-height: 70px;
+  background: var(--f-bg);
+  border-top: 1px solid var(--f-line);
+  margin: 14px 0 -28px;
+  padding: 12px 0 15px;
+}
+.fa .fa-bottom .fa-btn {
+  margin-left: auto;
+}
+.fa .fa-bottom .fa-help {
+  margin: 0;
+}
+.fa .fa-toast {
+  position: sticky;
+  z-index: 10;
+  bottom: 77px;
+  left: 50%;
+  margin: 0 auto;
+  transform: translateY(-8px);
+  width: fit-content;
+  max-width: calc(100% - 26px);
+  background: #143c38;
+  color: white;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  padding: 11px 20px;
+  border-radius: 10px;
+  box-shadow: 0 4px 24px #0c30252a;
+}
+.fa .fa-toast.fa-bad {
+  background: #97352f;
+}
+.fa .fa-modal {
+  color: var(--f-text);
+  width: min(calc(100% - 32px), 420px);
+  padding: 24px;
+  background: var(--f-surface);
+  border: 1px solid var(--f-line);
+  border-radius: 17px;
+  box-shadow: 0 12px 45px #07171433;
+  max-height: 90dvh;
+}
+.fa .fa-modal::backdrop {
+  background: #081e1b66;
+}
+.fa .fa-modal h2 {
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+.fa .fa-modal p {
+  font-size: 14px;
+  margin: 10px 0 22px;
+}
+.fa .fa-pair {
+  text-align: center;
+}
+.fa .fa-pair h2,
+.fa .fa-pair p,
+.fa .fa-pair small {
+  text-align: center;
+}
+.fa .fa-code {
+  display: block;
+  max-width: 100%;
+  width: min(245px, 100%);
+  height: auto;
+  margin: 12px auto 20px;
+  image-rendering: pixelated;
+}
+.fa .fa-pair button {
+  margin-top: 15px;
+}
+
+:root[data-color="dark"] .fa {
+  --f-bg: #111c1d;
+  --f-surface: #192829;
+  --f-text: #ecf6f1;
+  --f-sub: #acc5bf;
+  --f-line: #314744;
+  --f-hover: #243a37;
+  --f-green: #106e5f;
+  --f-tint: #203d37;
+  --f-active: #88d9bd;
+  --f-caution: #443322;
+  --f-warn: #fbd092;
+  --f-error: #ffa39b;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-color]) .fa,
+  :root:not([data-color]) .f-standalone {
+    --f-bg: #111c1d;
+    --f-surface: #192829;
+    --f-text: #ecf6f1;
+    --f-sub: #acc5bf;
+    --f-line: #314744;
+    --f-hover: #243a37;
+    --f-green: #106e5f;
+    --f-tint: #203d37;
+    --f-active: #88d9bd;
+    --f-caution: #443322;
+    --f-warn: #fbd092;
+    --f-error: #ffa39b;
+    color-scheme: dark;
+  }
+}
+@media (max-width: 820px) {
+  .fa .fa-main {
+    padding: 22px 18px 25px;
+  }
+  .fa .fa-form,
+  .fa .fa-live {
+    padding: 16px 17px;
+  }
+  .fa .fa-split {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  }
+  .fa .fa-person,
+  .fa .fa-row {
+    padding: 16px 17px;
+    gap: 11px;
+  }
+  .fa .fa-main .fa-bottom {
+    margin-bottom: -25px;
+  }
+}
+@media (max-width: 670px) {
+  .fa .fa-split {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .fa .fa-header {
+    margin-bottom: 19px;
+  }
+  .fa .fa-main {
+    padding: 20px 15px 24px;
+  }
+  .fa h1 {
+    font-size: 21px;
+  }
+  .fa .fa-actions .fa-btn {
+    padding: 7px 12px;
+  }
+  .fa .fa-person {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 9px 12px;
+    align-items: center;
+  }
+  .fa .fa-person .fa-avatar {
+    grid-column: 1;
+    grid-row: 1/3;
+    align-self: start;
+    height: 38px;
+    width: 38px;
+  }
+  .fa .fa-person > svg {
+    grid-column: 3;
+    grid-row: 1/3;
+  }
+  .fa .fa-person .fa-desc {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .fa .fa-person .fa-state {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: start;
+    padding: 3px 7px;
+  }
+  .fa .fa-line {
+    gap: 9px;
+    flex-wrap: wrap;
+  }
+  .fa .fa-line > svg {
+    display: none;
+  }
+  .fa .fa-btn {
+    padding: 7px 12px;
+  }
+  .fa input.fa-input,
+  .fa textarea.fa-input,
+  .fa select.fa-input {
+    font-size: 16px;
+  }
+  .fa .fa-form,
+  .fa .fa-live {
+    padding: 15px;
+  }
+  .f-brand > div {
+    padding: 12px 16px;
+  }
+  .f-brand img {
+    width: 30px;
+    height: 30px;
+  }
+  .f-brand strong {
+    font-size: 17px;
+  }
+  .fa .fa-header {
+    align-items: flex-start;
+  }
+  .fa .fa-header .fa-state {
+    max-width: 124px;
+    margin-top: 41px;
+  }
+  .fa .fa-heading p {
+    font-size: 12px;
+  }
+}
+@media (max-width: 380px) {
+  .fa .fa-main {
+    padding-inline: 12px;
+  }
+  .fa .fa-form,
+  .fa .fa-live {
+    padding: 13px;
+  }
+  .fa .fa-row,
+  .fa .fa-person {
+    padding: 15px 12px;
+  }
+  .fa .fa-inline .fa-btn {
+    padding: 7px 9px;
+  }
+  .fa .fa-btn svg {
+    display: none;
+  }
+  .fa .fa-controls {
+    gap: 2px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fa * {
+    transition: none !important;
+  }
+}
