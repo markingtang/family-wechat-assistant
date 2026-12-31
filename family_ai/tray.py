@@ -58,6 +58,8 @@ class Notify(c.Structure):
     ]
 
 
+signature(user.SetTimer, c.c_size_t, w.HWND, c.c_size_t, w.UINT, c.c_void_p)
+signature(user.KillTimer, w.BOOL, w.HWND, c.c_size_t)
 signature(user.FindWindowW, w.HWND, w.LPCWSTR, w.LPCWSTR)
 signature(user.PostMessageW, w.BOOL, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
 signature(user.DefWindowProcW, c.c_ssize_t, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
@@ -150,10 +152,36 @@ def run(server, demo, *, check=False):
         finally:
             user.DestroyMenu(popup)
 
+    warning_count = -1
+
+    def notify():
+        nonlocal warning_count
+        try:
+            count, fresh = server.app.fee_alerts()
+            if fresh or count != warning_count:
+                tray.flags = 1 | 2 | 4
+                tray.tip = title + (" · 有费用提醒" if count else "")
+                if fresh:
+                    tray.title = "家庭助手 · 费用提醒"
+                    tray.info = (
+                        "有成员达到费用提醒线、需要核对用量或切换了模型。请打开家人列表查看。"
+                    )
+                    tray.infoFlags = 1
+                    tray.flags |= 16
+                shell.Shell_NotifyIconW(1, c.byref(tray))
+                tray.flags = 1 | 2 | 4
+                warning_count = count
+        except Exception:
+            # Notification delivery does not gate replies.
+            pass
+
     @CALLBACK
     def process(hwnd, msg, wp, lp):
         if msg == CLOSE:
+            user.KillTimer(hwnd, 1)
             user.DestroyWindow(hwnd)
+        elif msg == 0x113 and wp == 1:
+            notify()
         elif msg == 2:
             if shown:
                 shell.Shell_NotifyIconW(2, c.byref(tray))
@@ -191,6 +219,8 @@ def run(server, demo, *, check=False):
     http.start()
     try:
         server.app.begin()
+        if shown and not demo:
+            user.SetTimer(hwnd, 1, 12500, None)
         user.PostMessageW(hwnd, CLOSE if check else OPEN, 0, 0)
         m = w.MSG()
         while user.GetMessageW(c.byref(m), None, 0, 0) > 0:

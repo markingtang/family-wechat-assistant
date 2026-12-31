@@ -120,7 +120,45 @@ def create_app(demo=False):
                     memoryOK=True,
                 ),
             )
-    return FamilyService(store)
+    app = FamilyService(store)
+    if demo:
+        # Fictional prices and usage make the warning state easy to try without any network.
+        person = store.people()[0]["id"]
+        row = app.execute(dict(action="budget", id=person))
+        policy = dict(
+            currency="CNY",
+            limit="30",
+            percent=80,
+            primary=dict(mode="manual", input="2", output="8", cached="0.04"),
+            backup=dict(
+                connection=dict(provider="same", model="demo-plus", effort="low"),
+                rate={"mode": "free"},
+            ),
+            consent=True,
+            early=True,
+        )
+        row = app.execute(
+            dict(
+                action="saveBudget",
+                id=person,
+                identity=row["identity"],
+                revision=row["revision"],
+                policy=policy,
+            )
+        )
+        app.execute(
+            dict(
+                action="reconcile",
+                id=person,
+                identity=row["identity"],
+                revision=row["revision"],
+                stamp=row["stamp"],
+                month=row["month"],
+                confirm=True,
+                amount="24.60",
+            )
+        )
+    return app
 
 
 def main():

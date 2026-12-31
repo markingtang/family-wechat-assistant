@@ -782,3 +782,239 @@
     transition: none !important;
   }
 }
+/* Per-person budget. Inherit the host's appearance and keep costs out of the chat surface. */
+.fa .fa-fees {
+  font-variant-numeric: tabular-nums;
+}
+.fa .fa-cost-route {
+  margin: -8px 0 23px;
+}
+.fa .fa-spend {
+  border-radius: 15px;
+  padding: 19px 22px 13px;
+  background: var(--f-tint);
+  color: var(--f-active);
+  margin-bottom: 24px;
+}
+.fa .fa-cost-head,
+.fa .fa-price-top,
+.fa .fa-bill-ops {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: center;
+}
+.fa .fa-cost-head {
+  font-size: 13px;
+  font-weight: 500;
+}
+.fa .fa-cost-head > :last-child {
+  text-align: right;
+}
+.fa .fa-cost-head > * {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.fa .fa-cost-head + .fa-cost-head {
+  margin: 14px 0 7px;
+  align-items: baseline;
+}
+.fa .fa-cost-value strong {
+  display: block;
+  font-size: clamp(21px, 3vw, 28px);
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.fa .fa-cost-value:last-child strong {
+  font-size: clamp(18px, 2.4vw, 22px);
+}
+.fa .fa-cost-value:last-child small {
+  text-align: right;
+}
+.fa .fa-meter {
+  width: 100%;
+  border: 0;
+  appearance: none;
+  height: 7px;
+  display: block;
+  border-radius: 5px;
+  margin: 15px 0 10px;
+  overflow: hidden;
+  background: var(--f-surface);
+  accent-color: var(--f-active);
+}
+.fa .fa-meter::-webkit-progress-bar {
+  background: var(--f-surface);
+}
+.fa .fa-meter::-webkit-progress-value {
+  background: var(--f-active);
+  border-radius: 5px;
+  transition: width 240ms;
+}
+.fa .fa-meter.warn::-webkit-progress-value {
+  background: var(--f-warn);
+}
+.fa .fa-meter.full::-webkit-progress-value {
+  background: var(--f-error);
+}
+.fa .fa-bill-ops {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.fa .fa-bill-ops .fa-link {
+  padding: 4px 0;
+  min-height: 32px;
+}
+.fa .fa-cost-alert {
+  padding: 9px 13px;
+  margin: 10px 0 5px;
+  color: var(--f-warn);
+  background: var(--f-caution);
+  font-size: 13px;
+  border-radius: 9px;
+  overflow-wrap: anywhere;
+}
+.fa .fa-notice-text {
+  color: var(--f-warn);
+  font-weight: 550;
+}
+.fa .fa-minicost {
+  font-variant-numeric: tabular-nums;
+  color: var(--f-sub);
+  font-size: 12px;
+}
+.fa .fa-fees-form .fa-toggle {
+  padding: 14px 0;
+}
+.fa .fa-fees-form > .fa-toggle:last-child,
+.fa .fa-backup-row .fa-toggle:last-child {
+  padding-bottom: 0;
+}
+.fa .fa-fees-form > .fa-toggle:first-child {
+  padding-top: 0;
+}
+.fa .fa-fees-form:has(.fa-backup-row[hidden]) > .fa-toggle {
+  padding-bottom: 0;
+}
+.fa .fa-fees-form .fa-field + .fa-toggle,
+.fa .fa-fees-form .fa-split + .fa-toggle,
+.fa .fa-fees-form .fa-toggle:not([hidden]) + .fa-toggle,
+.fa .fa-fees-form .fa-priced + .fa-toggle,
+.fa .fa-fees-form .fa-split ~ .fa-toggle {
+  margin-top: 13px;
+  border-top: 1px solid var(--f-line);
+}
+.fa .fa-fees-form .fa-toggle:not([hidden]) + .fa-toggle {
+  margin-top: 0;
+}
+.fa .fa-fees-form .fa-toggle:has(+ .fa-ratio[hidden] + [hidden]) {
+  padding-bottom: 0;
+}
+.fa .fa-fees-form .fa-ratio {
+  display: flex;
+  gap: 18px;
+  align-items: flex-end;
+}
+.fa .fa-fees-form .fa-ratio small {
+  margin: 0 0 10px;
+}
+.fa .fa-ratio .fa-input {
+  max-width: 110px;
+}
+.fa .fa-fees .fa-price-top .fa-input {
+  max-width: 220px;
+  width: 54%;
+}
+.fa .fa-fees .fa-price-top .fa-label {
+  margin: 0;
+}
+.fa .fa-fees .fa-priced .fa-help {
+  margin: 11px 0 0;
+}
+.fa .fa-fees .fa-price-inputs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 14px;
+}
+.fa .fa-fees .fa-model-tag {
+  display: block;
+  margin: 0 0 7px;
+  overflow-wrap: anywhere;
+}
+.fa .fa-fees .fa-backup-row {
+  border-top: 1px solid var(--f-line);
+  padding-top: 16px;
+}
+.fa .fa-backup-row > .fa-split,
+.fa .fa-backup-row > .fa-field:not(:first-child),
+.fa .fa-backup-row > .fa-input,
+.fa .fa-backup-row > .fa-priced {
+  margin-top: 16px;
+}
+.fa .fa-fees .fa-apinote {
+  margin-top: 7px;
+}
+.fa .fa-fees .fa-fee-note {
+  margin: -6px 0 16px;
+}
+.fa .fa-modal > .fa-field ~ .fa-actions {
+  margin-top: 18px;
+}
+.fa .fa-modal .fa-notice-text {
+  margin-top: 7px;
+}
+.fa .fa-main .fa-bottom .fa-btn {
+  flex-shrink: 0;
+}
+.fa .fa-fee-link > .fa-desc,
+.fa .fa-bill-ops,
+.fa .fa-cost-line {
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 670px) {
+  .fa .fa-spend {
+    padding: 14px 15px 10px;
+  }
+  .fa .fa-fees .fa-price-inputs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .fa .fa-fees .fa-price-inputs > :last-child {
+    grid-column: 1/-1;
+  }
+  .fa .fa-fees-form .fa-ratio {
+    display: block;
+  }
+  .fa .fa-fees-form .fa-ratio small {
+    margin: 5px 0 0;
+  }
+  .fa .fa-fees .fa-price-top {
+    flex-wrap: wrap;
+  }
+  .fa .fa-fees .fa-price-top .fa-input {
+    width: auto;
+    max-width: 100%;
+  }
+  .fa .fa-main .fa-bottom {
+    flex-wrap: wrap;
+  }
+  .fa .fa-fees + .fa-bottom .fa-btn {
+    margin-inline-start: auto;
+  }
+  .fa .fa-fees + .fa-bottom > small {
+    flex: 1 1 105px;
+  }
+}
+button[data-view="family"].has-money-alert::after {
+  content: "";
+  background: #d77824;
+  border: 2px solid var(--bg, transparent);
+  border-radius: 50%;
+  width: 9px;
+  height: 9px;
+  box-sizing: border-box;
+  display: inline-block;
+  flex-shrink: 0;
+}

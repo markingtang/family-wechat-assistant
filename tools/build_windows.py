@@ -27,6 +27,8 @@ FILES = [
     "family_ai/__init__.py",
     "family_ai/__main__.py",
     "family_ai/tray.py",
+    "family_ai/pricing.py",
+    "family_ai/budget.py",
     "family_ai/instance.py",
     "family_ai/photos.py",
     "family_ai/providers.py",
@@ -42,6 +44,8 @@ FILES = [
     "family_ai/web/panel.css",
     "docs/members.png",
     "docs/settings.png",
+    "docs/budget.md",
+    "docs/budget.png",
 ]
 
 

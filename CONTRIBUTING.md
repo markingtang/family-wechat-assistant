@@ -7,6 +7,7 @@
 - `family_ai/store.py` 管理成员版本、启停和收发记录。修改档案时校验版本，已过期的任务不能继续提交回复。
 - `family_ai/service.py` 按人运行。绑定、收件、模型调用和分段发送经过同一成员编号校验。测试可替换消息和模型接口。
 - `family_ai/providers.py` 控制连接、模型参数和错误提示。新增服务商时同时更新 `web/panel.js` 的选项和相应的请求测试。不得把原连接的密钥带到新地址。
+- `family_ai/budget.py` 负责按成员预留、结算和切换，`pricing.py` 解析用量和单价。修改价格需更新核对日期、[依据](docs/budget.md)和测试。用本机模拟两个服务，检查切换只回复一次、旧密钥没有转发、费用能跨重启核对。
 - `family_ai/wechat.py` 和 `photos.py` 负责一对一私聊和可选图片。回复对象仅来自绑定记录。
 - `family_ai/__main__.py`、`tray.py` 和 `web/` 提供本机界面。管理入口只应在本机使用。
 
@@ -25,7 +26,7 @@ ruff format --check .
 ## Windows build
 
 ```sh
-python tools/build_windows.py --cache .cache --out dist/Family-WeChat-Assistant-v0.1.0-windows-x64.zip
+python tools/build_windows.py --cache .cache --out dist/Family-WeChat-Assistant-v0.2.0-windows-x64.zip
 ```
 
 The builder accepts only the explicitly listed project files and the pinned artifacts in `tools/windows-lock.json`. Use `--offline` with a verified cache. Choose a new output file for each build. Unzip into a fresh folder and test the demo, tray and optional libraries. Never distribute a working data directory. Include the SHA-256 and relevant license notices with a release.

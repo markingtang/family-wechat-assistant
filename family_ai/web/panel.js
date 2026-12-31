@@ -1,6 +1,8 @@
 "use strict";
 (() => {
   const icons = {
+    wallet:
+      "M20 8V6c0-1-1-2-2-2H6a3 3 0 0 0-3 3v11c0 1 1 2 3 2h14V8H6a2 2 0 0 1-2-2m16 6h-4a2 2 0 0 0 0 4h4Z",
     plus: "M12 5v14M5 12h14",
     back: "m14 6-6 6 6 6",
     next: "m10 6 6 6-6 6",
@@ -117,6 +119,8 @@
   const humanModel = (s) => String(s || "待选模型").replace(/^gpt-([\d.]+)-astra$/, "GPT-$1 Astra");
   const attention = new Set([
     "quota",
+    "budget",
+    "busy",
     "auth",
     "session",
     "rate",
@@ -285,6 +289,632 @@
       main.append(h);
       return h;
     }
+
+    const fx = (kind, value) => {
+      const n = Number(value);
+      const sign = kind === "CNY" ? "¥" : "$";
+      if (n > 0 && n < 0.000001) return "<" + sign + "0.000001";
+      return sign + n.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 6 });
+    };
+    function budgetText(x) {
+      if (!x) return "设置月预算、费用提醒和备用模型";
+      const cash = (n) => fx(x.currency, n);
+      const pieces = [
+        (x.unknown ? "本月已计价约 " : "本月约 ") + cash(x.spent),
+        x.limit ? "预算 " + cash(x.limit) : "不限制",
+      ];
+      if (x.unknown) pieces.push(x.unknown + " 笔待核对");
+      if (x.capped) pieces.push("已达预算");
+      else if (x.warning) pieces.push("已到提醒线");
+      if (x.active) pieces.push("备用 · " + humanModel(x.backupModel));
+      else if (x.message && x.reason !== "uncertain") pieces.push(x.message);
+      return pieces.join(" · ");
+    }
+    function moneyLink(d, host = false) {
+      const link = $("button", "fa-row fa-fee-link");
+      link.type = "button";
+      link.setAttribute("aria-label", "预算与备用");
+      const more = desc("预算与备用", budgetText(d.budget));
+      if (d.budget?.alert) more.lastChild.classList.add("fa-notice-text");
+      link.append(icon("wallet"), more, icon("next"));
+      link.onclick = () => {
+        const go = () => openBudget(d, host);
+        if (mayLeave(go)) go();
+      };
+      return link;
+    }
+    async function openBudget(person, host = false) {
+      const here = task;
+      const id = host ? "@host" : person.id;
+      try {
+        const data = await call("budget", { id });
+        if (!alive(here) || dirty) return;
+        renderBudget(person, id, data);
+      } catch (e) {
+        if (alive(here)) fail(e);
+      }
+    }
+    function renderBudget(person, id, snapshot) {
+      const n = transition(),
+        host = id === "@host";
+      const p = snapshot.policy,
+        alt = p.backup,
+        conn = alt?.connection || {};
+      const head = header(
+        person.name + "的预算与备用",
+        "费用按电脑所在时区的自然月统计。",
+        [],
+        async () => {
+          if (host) {
+            const here = task;
+            try {
+              const fresh = await call("list");
+              if (alive(here)) {
+                info = fresh;
+                hostPage();
+              }
+            } catch (e) {
+              fail(e);
+            }
+          } else openEditor(id);
+        },
+      );
+      head.querySelector(".fa-back span").textContent = "返回" + person.name;
+      const body = $("div", "fa-fees");
+      const summary = $("div", "fa-spend");
+      const target = { id, revision: snapshot.revision, identity: snapshot.identity };
+      const numeric = (caption, value = "", placeholder = "", max = 15) => {
+        const node = field(caption, value, "text", max);
+        node.inputMode = "decimal";
+        node.placeholder = placeholder;
+        return node;
+      };
+      const disabledWhileDirty = (run) => () => {
+        if (dirty) {
+          tip("请先保存设置，或返回后再打开。", true);
+          return;
+        }
+        run();
+      };
+      async function update(op, params, message) {
+        await doAction(null, async (seq) => {
+          const saved = await call(op, { ...target, ...params });
+          if (!alive(seq)) return;
+          person.budget = saved;
+          renderBudget(person, id, saved);
+          tip(message);
+        });
+      }
+      function reconcile() {
+        if (dialog || locked) return;
+        const box = (dialog = $("dialog", "fa-modal"));
+        box.setAttribute("aria-label", "校准本月已用");
+        const amount = numeric("本月已用金额", "", snapshot.currency);
+        const cancel = button("取消", () => box.close());
+        const apply = button(
+          "确认校准",
+          () => {
+            const val = amount.value.trim();
+            if (!/^\d{1,8}(\.\d{1,6})?$/.test(val)) {
+              error.textContent = "请填非负金额，最多 6 位小数。";
+              amount.focus();
+              return;
+            }
+            const params = {
+              confirm: true,
+              amount: val,
+              month: snapshot.month,
+              stamp: snapshot.stamp,
+            };
+            box.close();
+            dialog = null;
+            update("reconcile", params, "已校准本月已用金额。");
+          },
+          "fa-primary",
+        );
+        const error = $("small", "fa-notice-text");
+        box.append(
+          $("h2", "", "校准本月已用"),
+          $(
+            "p",
+            "",
+            "按账单填写 " +
+              person.name +
+              " 这一个人本月的累计费用。将替换当前估算并解除待核对的预留。",
+          ),
+          line("本月已用金额 · " + snapshot.currency, amount),
+          error,
+          group("fa-actions", cancel, apply),
+        );
+        box.addEventListener(
+          "close",
+          () => {
+            box.remove();
+            if (dialog === box) dialog = null;
+          },
+          { once: true },
+        );
+        root.append(box);
+        box.showModal();
+        amount.focus();
+      }
+      function drawSummary(x) {
+        const cash = (v) => fx(x.currency, v);
+        const right = group(
+          "fa-cost-value",
+          $("strong", "", x.limit ? cash(x.remaining) : "不限制"),
+          $("small", "", x.limit ? "可用预算" : "月预算"),
+        );
+        const left = group(
+          "fa-cost-value",
+          $("strong", "", cash(x.spent)),
+          $("small", "", x.unknown ? "本月已计价 · 估算" : "本月已用 · 估算"),
+        );
+        const date = x.month.replace("-", " 年 ") + " 月";
+        const statusText = x.active
+          ? "备用 · " + humanModel(x.backupModel)
+          : "主用 · " + humanModel(x.primaryModel);
+        const title = group("fa-cost-head", $("span", "", date), $("span", "", statusText));
+        summary.replaceChildren(title, group("fa-cost-head", left, right));
+        if (x.limit) {
+          const bar = $("progress", "fa-meter" + (x.capped ? " full" : x.warning ? " warn" : ""));
+          bar.max = 100;
+          bar.value = Math.min(100, (Number(x.spent) / Number(x.limit)) * 100);
+          bar.setAttribute("aria-label", "本月已用比例");
+          summary.append(bar);
+        }
+        const details = [];
+        if (x.limit) details.push("预算 " + cash(x.limit));
+        if (x.threshold) details.push("提醒线 " + cash(x.threshold));
+        if (+x.reserved) details.push("预留 " + cash(x.reserved));
+        if (x.calls) details.push(x.calls + " 次调用");
+        if (x.adjusted) details.push("已手动校准");
+        if (x.pending) details.push("正在计费");
+        if (details.length) summary.append($("small", "fa-cost-line", details.join("　·　")));
+        const notes = [];
+        if (x.capped) notes.push("已达预算，停止新的付费请求。");
+        else if (x.warning) notes.push("已到费用提醒线。");
+        if (x.unknown) notes.push(x.unknown + " 笔用量待核对，请对照账单校准。");
+        if (x.message && !["uncertain", "cap", "threshold"].includes(x.reason))
+          notes.push(x.message + "。");
+        if (x.active) notes.push("已使用备用模型。");
+        if (+x.primaryCost || +x.backupCost) {
+          summary.append(
+            $(
+              "small",
+              "fa-cost-line",
+              "模型调用估算　主用 " +
+                cash(x.primaryCost) +
+                "　·　备用 " +
+                cash(x.backupCost) +
+                (x.adjusted ? "（不含手动校准）" : ""),
+            ),
+          );
+        }
+        if (notes.length) summary.append($("div", "fa-cost-alert", notes.join("")));
+        const repair = button("校准本月已用", disabledWhileDirty(reconcile), "fa-link");
+        repair.disabled = x.pending;
+        const items = group("fa-bill-ops", repair);
+        if (x.exhausted) {
+          items.append(
+            button(
+              "切回主模型",
+              disabledWhileDirty(() =>
+                ask(
+                  "恢复主模型？",
+                  "请先核对主 API 的可用额度。原来的预算、记忆和提醒线都保留。",
+                  "确认切回",
+                  () =>
+                    update(
+                      "resetRoute",
+                      { confirm: true },
+                      "已解除额度不足状态，下一条新消息按预算选择。",
+                    ),
+                ),
+              ),
+              "fa-link",
+            ),
+          );
+        }
+        summary.append(items);
+      }
+      drawSummary(snapshot);
+      const mode = select(
+        "月预算",
+        { unlimited: "不限制", month: "设置每月上限" },
+        p.limit ? "month" : "unlimited",
+      );
+      const currency = select("计费币种", { USD: "美元 USD", CNY: "人民币 CNY" }, p.currency);
+      const cap = numeric("每月金额", p.limit, "例如 20.00");
+      const capRow = line("每月金额", cap);
+      const [warnRow, warn] = toggle("费用提醒", "仅在这台电脑的管理端和系统托盘提醒。", p.warn);
+      const percent = numeric("提醒比例", String(p.percent), "80", 3);
+      percent.inputMode = "numeric";
+      const ratioHelp = $("small", "fa-help");
+      const ratio = group(
+        "fa-ratio",
+        line("用到预算的百分之几时提醒", group("fa-inline", percent, $("span", "", "%"))),
+        ratioHelp,
+      );
+      const threshold = numeric("提醒金额", p.notify, "留空则不设提醒线");
+      const alertLine = line("本月用到多少时提醒", threshold, "达到金额后仍可使用。");
+      const costs = group(
+        "fa-form fa-fees-form",
+        group("fa-split", line("月预算", mode), line("计费币种", currency)),
+        capRow,
+        warnRow,
+        ratio,
+        alertLine,
+      );
+      const [enableRow, enable] = toggle(
+        "自动切换备用模型",
+        "主 API 额度不足或剩余预算不够时，最多换一次。",
+        !!alt,
+      );
+      const [earlyRow, early] = toggle("到提醒线就切换", "新月份自动恢复主模型。", p.early);
+      const [busyRow, busy] = toggle(
+        "短时限流也切换",
+        "收到明确的限流或繁忙状态时，只切换本次。",
+        p.busy,
+      );
+      const [imgRow, vision] = toggle(
+        "备用模型可看图",
+        "只在本人开启图片且备用模型支持时使用。",
+        alt?.vision,
+      );
+      const [permitRow, permit] = toggle(
+        "已确认本人同意使用备用连接",
+        "切换后沿用本人的长期记忆和已开启的上下文。",
+        !!alt && !snapshot.review,
+      );
+      const apis = { same: "沿用主 API，换模型", ...providers };
+      if (!info.sponsor) delete apis.sponsor;
+      if (info.demo)
+        for (const k of Object.keys(apis)) if (!["same", "local"].includes(k)) delete apis[k];
+      const api = select("备用 API", apis, conn.provider || "same");
+      const key = field("备用密钥", "", "password", 1024);
+      const url = field("备用接口地址", conn.base, "url", 300);
+      const keyRow = line("备用密钥", key);
+      const baseRow = line("备用接口地址", url);
+      const model = field("备用模型 ID", conn.model);
+      model.placeholder = info.demo ? "demo-plus" : "填写或读取备用模型";
+      const altSource = () => (api.value === "same" ? snapshot.primaryProvider : api.value);
+      const effort = select(
+        "备用强度",
+        effortLabels(altSource(), model.value),
+        conn.effort || "auto",
+      );
+      const pick = select("备用可用模型", {}, "");
+      pick.hidden = true;
+      const connection = () => ({ provider: api.value, base: url.value, secret: key.value });
+      const fetchModels = button(
+        "读取模型",
+        () =>
+          doAction(fetchModels, async (seq) => {
+            const original = connection();
+            const rows = await call("backupModels", { ...target, connection: original });
+            if (!alive(seq) || JSON.stringify(original) !== JSON.stringify(connection())) return;
+            setOptions(
+              pick,
+              { "": "请选择备用模型", ...Object.fromEntries(rows.models.map((k) => [k, k])) },
+              model.value,
+            );
+            pick.hidden = false;
+            pick.focus();
+          }),
+        "fa-plain",
+        "refresh",
+      );
+
+      function rateFields(label, spec, kind, idFn) {
+        const input = numeric(label + "输入单价", spec?.input, "每百万 tokens");
+        const output = numeric(label + "输出单价", spec?.output, "每百万 tokens");
+        const cached = numeric(label + "缓存命中单价", spec?.cached, "选填，默认同输入");
+        const costMode = select(label + "计价方式", {}, "");
+        const infoLine = $("small", "fa-help");
+        const custom = group(
+          "fa-price-inputs",
+          line("输入", input),
+          line("输出", output),
+          line("缓存命中", cached),
+        );
+        const priceTitle = $("span", "fa-label");
+        const row = group("fa-priced", group("fa-price-top", priceTitle, costMode), custom, infoLine);
+        function redraw(initial = false) {
+          const opts = { auto: "参考单价", manual: "自填单价" };
+          if (kind() === "local") opts.free = "确认本机免费";
+          const val = initial ? spec?.mode || "auto" : costMode.value;
+          setOptions(costMode, opts, val);
+          const provider = kind() === "sponsor" ? "openai" : kind();
+          const modelId = idFn().trim();
+          priceTitle.textContent = label + "计价方式";
+          const rowPrices = snapshot.tariffs[provider]?.[modelId];
+          const tariff = Array.isArray(rowPrices) ? rowPrices : null;
+          const local = kind() === "local";
+          custom.hidden = costMode.value !== "manual";
+          infoLine.classList.remove("fa-notice-text");
+          if (costMode.value === "free") infoLine.textContent = "仅适用于完全不收费的本机服务。";
+          else if (costMode.value === "manual")
+            infoLine.textContent =
+              "每百万 tokens 的单价，单位为 " + currency.value + "。两种模型需用同一种币种填写。";
+          else if (tariff && currency.value === tariff[0]) {
+            const values = tariff.slice(1).map((value) => fx(tariff[0], value));
+            infoLine.textContent =
+              "每百万 tokens 输入 " +
+              values[0] +
+              "，输出 " +
+              values[1] +
+              "，命中缓存 " +
+              values[2] +
+              (values[3] ? "，写入缓存 " + values[3] : "") +
+              "。" +
+              (provider === "deepseek" ? "按高峰价预估。" : "标准短上下文。") +
+              "核对于 " +
+              snapshot.asOf +
+              "。";
+          } else {
+            const need = mode.value === "month" || (warn.checked && threshold.value.trim());
+            const words = local
+              ? "如不计费可选「确认本机免费」。"
+              : tariff
+                ? "参考价为 " + tariff[0] + "，请按当前币种填写。"
+                : "可按供应商账单自填。";
+            infoLine.textContent = (need ? "请提供单价。" : "暂无同币种参考价。") + words;
+            if (need) infoLine.classList.add("fa-notice-text");
+          }
+        }
+        costMode.onchange = () => redraw();
+        redraw(true);
+        function reset() {
+          costMode.value = "auto";
+          input.value = output.value = cached.value = "";
+          redraw();
+        }
+        return {
+          row,
+          redraw,
+          reset,
+          value: () => ({
+            mode: costMode.value,
+            input: input.value.trim(),
+            output: output.value.trim(),
+            cached: cached.value.trim(),
+          }),
+        };
+      }
+      const mainRate = rateFields(
+        "主模型",
+        p.primary,
+        () => snapshot.primaryProvider,
+        () => snapshot.primaryModel,
+      );
+      const spareRate = rateFields("备用模型", alt?.rate, altSource, () => model.value);
+      const listed = $("small", "fa-help fa-apinote");
+      const fallbackForm = group(
+        "fa-backup-row",
+        line("备用 API", api),
+        listed,
+        baseRow,
+        keyRow,
+        group(
+          "fa-split",
+          line("备用模型 ID", group("fa-inline", model, fetchModels)),
+          line("备用强度", effort),
+        ),
+        pick,
+        spareRate.row,
+        earlyRow,
+        busyRow,
+        imgRow,
+        permitRow,
+      );
+      const switcher = group("fa-form fa-fees-form", enableRow, fallbackForm);
+      function switchProvider(reset) {
+        const custom = ["compatible", "responses", "local"].includes(api.value);
+        if (reset) {
+          key.value = "";
+          permit.checked = false;
+          pick.hidden = true;
+          url.value =
+            api.value === conn.provider
+              ? conn.base || ""
+              : api.value === "local"
+                ? "http://127.0.0.1:11434/v1"
+                : "";
+          model.value = api.value === conn.provider ? conn.model || "" : "";
+          effort.value = "auto";
+          spareRate.reset();
+        }
+        baseRow.hidden = !custom;
+        keyRow.hidden = info.demo || api.value === "same" || api.value === "sponsor";
+        key.placeholder =
+          conn.hasKey &&
+          api.value === conn.provider &&
+          (!custom || url.value.replace(/\/+$/, "") === conn.base)
+            ? "已加密保存，留空沿用"
+            : api.value === "local"
+              ? "没有密钥时留空"
+              : "填入该服务的密钥";
+        baseRow.lastChild.textContent =
+          api.value === "local" ? "例如 http://127.0.0.1:11434/v1" : "填写 HTTPS 根地址。";
+        listed.textContent =
+          api.value === "same"
+            ? "同一账户的模型可能共用余额。防止断供，建议选独立 API 或本机模型。"
+            : api.value === "sponsor"
+              ? "使用本机已配置的 OpenAI API。"
+              : "只在本人的备用模型启用时发送必要记忆和对话。";
+        adjust();
+      }
+      function adjust() {
+        const levels = effortLabels(altSource(), model.value);
+        setOptions(effort, levels, effort.value || "auto");
+        effort.disabled = Object.keys(levels).length === 1;
+        spareRate.redraw();
+      }
+      function redraw() {
+        const finite = mode.value === "month";
+        capRow.hidden = !finite;
+        capRow.firstChild.textContent = "每月金额 · " + currency.value;
+        ratio.hidden = !finite || !warn.checked;
+        ratioHelp.textContent =
+          Number(cap.value) > 0 && +percent.value > 0 && +percent.value <= 100
+            ? "本月约用到 " +
+              fx(currency.value, (Number(cap.value) * Number(percent.value)) / 100) +
+              " 时提醒"
+            : "可填 1 到 100 的整数";
+        alertLine.hidden = finite || !warn.checked;
+        alertLine.firstChild.textContent = "本月用到多少时提醒 · " + currency.value;
+        fallbackForm.hidden = !enable.checked;
+        earlyRow.hidden = !warn.checked || (!finite && !threshold.value.trim());
+        mainRate.redraw();
+        spareRate.redraw();
+      }
+      api.onchange = () => switchProvider(true);
+      url.oninput = () => {
+        key.value = "";
+        permit.checked = false;
+        pick.hidden = true;
+        switchProvider(false);
+      };
+      key.oninput = () => {
+        pick.hidden = true;
+        permit.checked = false;
+      };
+      model.oninput = adjust;
+      pick.onchange = () => {
+        if (pick.value) {
+          model.value = pick.value;
+          adjust();
+          changed(true);
+        }
+      };
+      for (const v of [cap, threshold, percent]) v.addEventListener("input", redraw);
+      for (const v of [currency, mode, enable, warn]) v.addEventListener("change", redraw);
+      currency.addEventListener("change", () => {
+        cap.value = threshold.value = "";
+        mainRate.reset();
+        spareRate.reset();
+        redraw();
+        tip("币种已更换，请重新填写金额和单价。");
+      });
+      switchProvider(false);
+      redraw();
+      const modelTitle = $("strong", "fa-model-tag", humanModel(snapshot.primaryModel));
+      const priceArea = group("fa-form fa-fees-form", modelTitle, mainRate.row);
+      const note = $(
+        "small",
+        "fa-fee-note",
+        "按返回用量估算，实际扣款以账单为准。设置月上限后会先预留本次费用，余额不够时只可用确认免费的本机模型。" +
+          (host ? " 设置月上限时优先用微信语音转写，缺少转写再尝试本机识别。" : ""),
+      );
+      const apply = button(
+        "保存预算与备用",
+        () => {
+          const finite = mode.value === "month";
+          const primary = mainRate.value();
+          const validAmount = /^\d{1,8}(\.\d{1,2})?$/;
+          if (finite && (!validAmount.test(cap.value.trim()) || Number(cap.value) <= 0)) {
+            cap.focus();
+            tip("请填每月上限，最多保留两位小数。", true);
+            return;
+          }
+          if (
+            finite &&
+            warn.checked &&
+            (!/^\d+$/.test(percent.value) || +percent.value < 1 || +percent.value > 100)
+          ) {
+            percent.focus();
+            tip("请填写 1 到 100 的整数。", true);
+            return;
+          }
+          if (enable.checked && !model.value.trim()) {
+            model.focus();
+            tip("请填写备用模型 ID。", true);
+            return;
+          }
+          if (enable.checked && !permit.checked) {
+            permit.focus();
+            tip("请先确认本人同意使用备用连接。", true);
+            return;
+          }
+          const policy = {
+            currency: currency.value,
+            primary,
+            limit: finite ? cap.value.trim() : "",
+            percent: finite && warn.checked ? Number(percent.value) : p.percent,
+            warn: warn.checked,
+            notify: finite || !warn.checked ? "" : threshold.value.trim(),
+            early: early.checked && !earlyRow.hidden,
+            busy: busy.checked,
+            consent: permit.checked,
+            backup: enable.checked
+              ? {
+                  connection: { ...connection(), model: model.value.trim(), effort: effort.value },
+                  rate: spareRate.value(),
+                  vision: vision.checked,
+                }
+              : null,
+          };
+          const go = () => update("saveBudget", { policy }, "已保存，下一条新消息生效。");
+          if (enable.checked && (api.value !== "same" || !alt || snapshot.review)) {
+            ask(
+              "启用备用模型？",
+              "仅 " + person.name + " 使用。切换后沿用本人的记忆，主备共用本月预算。",
+              "确认保存",
+              go,
+            );
+          } else go();
+        },
+        "fa-primary",
+        "check",
+      );
+      body.append(
+        summary,
+        section("每月预算与提醒", costs),
+        section("主模型单价", priceArea),
+        section("备用模型", switcher),
+        note,
+      );
+      body.addEventListener("input", () => changed(true));
+      body.addEventListener("change", () => changed(true));
+      main.append(
+        body,
+        group(
+          "fa-bottom",
+          $("small", "fa-help", "只修改 " + person.name + " 的费用和备用设置。"),
+          apply,
+        ),
+      );
+      let warned = false;
+      async function refreshCosts() {
+        try {
+          if (!alive(n) || dialog || locked || document.hidden) return;
+          const x = await call("budget", { id });
+          if (!alive(n) || dialog || locked) return;
+          if (x.revision !== target.revision || x.identity !== target.identity) {
+            if (!dirty) renderBudget(person, id, x);
+            else if (!warned) {
+              tip("模型或预算已更新，重新打开后核对。", true);
+              warned = true;
+            }
+            return;
+          }
+          if (
+            x.stamp !== snapshot.stamp ||
+            x.month !== snapshot.month ||
+            x.pending !== snapshot.pending
+          ) {
+            snapshot = x;
+            drawSummary(x);
+          }
+        } catch (err) {
+          if (alive(n)) fail(err);
+        } finally {
+          if (alive(n)) timer = setTimeout(refreshCosts, 6000);
+        }
+      }
+      timer = setTimeout(refreshCosts, 6000);
+    }
     function drawPeople(state) {
       const list = $("div", "fa-roster");
       const people = state.host ? [{ ...state.host, host: true }, ...state.people] : state.people;
@@ -299,6 +929,10 @@
         ].filter(Boolean);
         const meta = desc(d.name, detail.join(" · "));
         if (d.host) meta.firstChild.append($("span", "fa-hostflag", "原有助手"));
+        if (d.budget)
+          meta.append(
+            $("small", d.budget.alert ? "fa-notice-text" : "fa-minicost", budgetText(d.budget)),
+          );
         b.append(avatar(d.name, d.host), meta, status(d), icon("next"));
         b.onclick = () => (d.host ? hostPage() : openEditor(d.id));
         list.append(b);
@@ -409,6 +1043,7 @@
         };
         actions.append(b);
       }
+      actions.append(moneyLink(d, true));
       main.append(section("原有设置", actions));
       call("hostRead")
         .then((data) => {
@@ -866,7 +1501,8 @@
         );
         if (d.unknown)
           delivery.append($("small", "fa-alert", d.unknown + " 条发送结果待确认，不自动补发。"));
-        content.append(delivery);
+        const feeShortcut = moneyLink(d);
+        content.append(delivery, group("fa-rows fa-cost-route", feeShortcut));
         if (d.enabled && !info.demo) {
           let warned = false;
           const refresh = async () => {
@@ -888,6 +1524,11 @@
                 return;
               }
               stats.textContent = counts(current);
+              if (current.budget) {
+                const row = feeShortcut.querySelector("small");
+                row.textContent = budgetText(current.budget);
+                row.classList.toggle("fa-notice-text", !!current.budget.alert);
+              }
               if (current.state !== d.state) {
                 top.querySelector(".fa-state")?.replaceWith(status(current));
                 d.state = current.state;

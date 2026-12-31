@@ -36,13 +36,18 @@ class Problem(Exception):
 
 
 class Failure(Problem):
-    def __init__(self, code):
+    def __init__(self, code, usage=None):
         self.code = code
+        self.usage = usage
         super().__init__(
             {
                 "auth": "连接未获授权，请核对密钥或微信绑定。",
                 "quota": "当前连接额度不足，请核对账单或切换 API。",
                 "rate": "暂时限流，稍后再试。",
+                "busy": "模型暂时繁忙。",
+                "budget": "本月可用预算不足或单价待核对。",
+                "changed": "本次设置发生变化，请重新发送。",
+                "busy_budget": "已有一笔费用在核对。",
                 "invalid": "请求未被接受，请核对模型、接口格式与强度。",
                 "format": "服务返回的内容无法使用。",
                 "offline": "网络或服务暂时不可用。",
@@ -182,6 +187,40 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+EXHAUSTED = frozenset(
+    {
+        "insufficient_quota",
+        "billing_hard_limit",
+        "billing_hard_limit_reached",
+        "insufficient_balance",
+        "quota_exhausted",
+        "credit_balance_exhausted",
+        "insufficient_credits",
+        "api_key_spend_limit_exceeded",
+        "organization_usage_limit_exceeded",
+        "project_spend_limit_exceeded",
+        "usage_limit_reached",
+        "insufficient_user_quota",
+    }
+)
+
+
+def error_code(status, obj):
+    err = obj.get("error") if isinstance(obj, dict) else {}
+    if not isinstance(err, dict):
+        err = {}
+    tags = {str(err.get(k, "")).lower() for k in ("code", "type")}
+    if status == 402 or (status in (200, 400, 403, 429) and tags & EXHAUSTED):
+        return "quota"
+    if status in (401, 403):
+        return "auth"
+    if status == 429 or (status in (200, 400) and "rate_limit_exceeded" in tags):
+        return "rate"
+    if status == 503 and "server_is_overloaded" in tags:
+        return "busy"
+    return "invalid" if status < 500 else "offline"
+
+
 def request_json(url, headers, body=None, timeout=22, *, limit=2_000_000):
     """Redirects are never followed. Loopback calls bypass the system proxy."""
     local = urllib.parse.urlsplit(url).hostname in ("127.0.0.1", "localhost", "::1")
@@ -209,24 +248,14 @@ def request_json(url, headers, body=None, timeout=22, *, limit=2_000_000):
         return obj
     except urllib.error.HTTPError as e:
         try:
-            detail = e.read(2048).lower()
-        except (OSError, ValueError):
-            detail = b""
+            detail = json.loads(e.read(16384))
+        except (OSError, ValueError, RecursionError):
+            detail = {}
         finally:
             e.close()
-        if e.code == 402 or (
-            e.code == 429
-            and any(
-                x in detail
-                for x in (b"insufficient_quota", b"billing_hard_limit", b"insufficient_balance")
-            )
-        ):
-            raise Failure("quota") from None
-        if e.code == 429:
-            raise Failure("rate") from None
-        if e.code in (401, 403):
-            raise Failure("auth") from None
-        raise Failure("invalid" if e.code < 500 else "offline") from None
+        raise Failure(
+            error_code(e.code, detail), detail.get("usage") if isinstance(detail, dict) else None
+        ) from None
     except (OSError, urllib.error.URLError, socket.timeout) as exc:
         raise Failure("offline") from exc
     except (UnicodeError, ValueError, RecursionError):
@@ -249,6 +278,8 @@ def prompt(cfg):
 
 def make_body(cfg, text, turns, photo=None):
     style = PRESETS["openai" if cfg["provider"] == "sponsor" else cfg["provider"]][2]
+    if cfg["provider"] == "local" and cfg.get("_protocol") == "responses":
+        style = "responses"
     model, effort = cfg["model"], cfg["effort"]
     history = (
         [
@@ -291,6 +322,69 @@ def make_body(cfg, text, turns, photo=None):
     return "chat/completions", body
 
 
+class Usage(int):
+    """Keep existing total-token callers compatible and expose the charge split locally."""
+
+    def __new__(cls, data):
+        usage = data if isinstance(data, dict) else {}
+        total = usage.get("total_tokens")
+        if total is None:
+            items = [
+                usage.get("input_tokens", usage.get("prompt_tokens")),
+                usage.get("output_tokens", usage.get("completion_tokens")),
+            ]
+            if all(type(i) is int and i >= 0 for i in items):
+                total = sum(items)
+        n = super().__new__(cls, total if type(total) is int and 0 <= total <= 10**9 else 0)
+        n.raw = {
+            k: usage[k]
+            for k in (
+                "input_tokens",
+                "output_tokens",
+                "total_tokens",
+                "prompt_tokens",
+                "completion_tokens",
+                "prompt_cache_hit_tokens",
+                "prompt_tokens_details",
+                "input_tokens_details",
+            )
+            if k in usage
+        }
+        return n
+
+
+def adapted_request(cfg, request):
+    """Keep the original system prompt and conversation, adapting only provider syntax."""
+    method, body = make_body({**cfg, "name": "", "memory": "", "remember": False}, "", [])
+    if method == "responses":
+        body.update(instructions=request["instructions"], input=request["input"])
+        if request.get("max_output_tokens"):
+            body["max_output_tokens"] = request["max_output_tokens"]
+    else:
+        messages = [dict(role="system", content=request["instructions"])]
+        for item in request["input"]:
+            v = item["content"]
+            if isinstance(v, list):
+                converted = []
+                for part in v:
+                    if part.get("type") == "input_image":
+                        converted.append(
+                            dict(type="image_url", image_url={"url": part["image_url"]})
+                        )
+                    elif part.get("type") == "input_text":
+                        converted.append(dict(type="text", text=part["text"]))
+                    else:
+                        raise Failure("unsupported")
+                v = (
+                    converted[0]["text"]
+                    if len(converted) == 1 and converted[0]["type"] == "text"
+                    else converted
+                )
+            messages.append(dict(role=item["role"], content=v))
+        body["messages"] = messages
+    return method, body
+
+
 class ModelClient:
     def __init__(self, sponsor=None, http=request_json):
         self.sponsor = sponsor
@@ -331,8 +425,15 @@ class ModelClient:
         return sorted(names)[:600]
 
     def generate(self, cfg, text, turns=(), photo=None):
-        method, body = make_body(cfg, text, turns, photo)
+        return self.submit(cfg, *make_body(cfg, text, turns, photo))
+
+    def submit(self, cfg, method, body):
+        if cfg.get("_limit"):
+            param = "max_output_tokens" if method == "responses" else "max_tokens"
+            body = {**body, param: min(body.get(param, cfg["_limit"]), cfg["_limit"])}
         response = self._call(cfg, method, body)
+        if response.get("error"):
+            raise Failure(error_code(200, response), response.get("usage"))
         try:
             if method == "responses":
                 if response.get("status") not in (None, "completed"):
@@ -351,9 +452,6 @@ class ModelClient:
                 answer = item["message"]["content"]
             if not isinstance(answer, str) or not answer.strip() or len(answer) > 12000:
                 raise Failure("format")
-            usage = response.get("usage") or {}
-            tokens = usage.get("total_tokens", 0)
-            tokens = tokens if type(tokens) is int and 0 <= tokens <= 10**9 else 0
-            return answer.strip(), tokens
-        except (TypeError, AttributeError, IndexError, KeyError):
-            raise Failure("format") from None
+            return answer.strip(), Usage(response.get("usage"))
+        except (Failure, TypeError, AttributeError, IndexError, KeyError):
+            raise Failure("format", response.get("usage")) from None

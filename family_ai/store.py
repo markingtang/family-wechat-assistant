@@ -25,6 +25,9 @@ STATUSES = {
     "session": "需要重新绑定微信",
     "rate": "暂时限流",
     "quota": "API 额度不足",
+    "budget": "本月预算需核对",
+    "busy": "模型暂时繁忙",
+    "busy_budget": "费用核对中",
     "invalid": "请核对模型与强度",
     "format": "模型没有返回可用文本",
     "offline": "连接异常",
@@ -110,6 +113,9 @@ class Store:
             PRIMARY KEY (person,generation,source)
           );
           CREATE INDEX IF NOT EXISTS work_queue ON inbox(person,generation,state);
+          CREATE TABLE IF NOT EXISTS budgets(
+            person TEXT PRIMARY KEY, data BLOB NOT NULL
+          );
           CREATE TABLE IF NOT EXISTS host_notes(
             id TEXT PRIMARY KEY, revision INTEGER NOT NULL, data BLOB NOT NULL
           );
@@ -335,6 +341,7 @@ class Store:
             if action == "delete":
                 if r["enabled"]:
                     raise Problem("请先暂停该成员。")
+                c.execute("DELETE FROM budgets WHERE person=?", (person,))
                 c.execute("DELETE FROM people WHERE id=?", (person,))
                 return
             if action == "start":

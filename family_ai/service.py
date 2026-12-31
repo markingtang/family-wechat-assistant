@@ -5,7 +5,9 @@ import threading
 import time
 from . import photos
 from .instance import Lease
-from .providers import ModelClient, Failure, Problem, profile
+from .providers import ModelClient, Failure, Problem, profile, make_body
+from .budget import BudgetBook, HOST, identity
+from .pricing import estimate_size
 from .wechat import WeChat, HOME, incoming, split_text, STOP_WORDS
 
 
@@ -91,18 +93,23 @@ class Pairing:
 
 
 class FamilyService:
-    def __init__(self, store, *, wx=None, model=None, download=photos.fetch_photo, host=None):
+    def __init__(
+        self, store, *, wx=None, model=None, download=photos.fetch_photo, host=None, host_cfg=None
+    ):
         self.store = store
         self.wx = wx or WeChat()
         self.model = model or ModelClient()
         self.download = download
         self.host = host
+        self.host_cfg = host_cfg
+        self.budgets = BudgetBook(store)
         self.photos = photos.available()
         self.closed = threading.Event()
         self.pair = Pairing(self)
         self.guard = threading.RLock()
         self.workers = {}
         self.lookup = set()
+        self.by_notice = set()
         self.auto = False
 
     def begin(self):
@@ -206,7 +213,7 @@ class FamilyService:
                     return
                 code = exc.code if isinstance(exc, Failure) else "failure"
                 self.store.abandon(person, gen, source, code)
-                if code in ("quota", "auth", "invalid", "rate"):
+                if code in ("quota", "auth", "invalid"):
                     self.store.mark(person, gen, code, stop=True)
                     break
 
@@ -246,7 +253,14 @@ class FamilyService:
             text, answer, tokens = "", local, 0
         else:
             text = text or "请帮我看一下这张图片。"
-            answer, tokens = self.model.generate(cfg, text, d["turns"], photo)
+            size = estimate_size(make_body(cfg, text, d["turns"], photo)[1])
+
+            def generate(selected):
+                return self.model.generate(selected, text, d["turns"], photo)
+
+            answer, tokens = self.budgets.answer(
+                person, cfg, size, generate, lambda: self.valid(person, gen), photo=bool(photo)
+            )
         if not self.valid(person, gen):
             return
         parts = split_text(answer)
@@ -302,6 +316,107 @@ class FamilyService:
             with self.guard:
                 self.lookup.discard(person)
 
+    def _cfg(self, owner):
+        if owner == HOST:
+            if not self.host_cfg:
+                raise Problem("原有助手暂时不可用。")
+            return self.host_cfg()
+        return self.store.config(owner, None)
+
+    def list_people(self):
+        with self.store.lock:
+            members = self.store.people()
+            for member in members:
+                member["budget"] = self.budgets.get(member["id"], self._cfg(member["id"]))
+            primary = self.host() if self.host else None
+            if primary and self.host_cfg:
+                try:
+                    primary["budget"] = self.budgets.get(HOST, self.host_cfg())
+                except Exception:
+                    primary["budget"] = None
+        return dict(
+            people=members,
+            demo=self.store.demo,
+            images=self.photos,
+            sponsor=self.store.sponsor,
+            host=primary,
+        )
+
+    def fee_alerts(self):
+        """Generic tray signals only. No names, amounts or messages leave the manager."""
+        if self.store.demo or self.closed.is_set():
+            return 0, False
+        state = self.list_people()
+        people = state["people"] + ([state["host"]] if state["host"] else [])
+        keys = set()
+        pending = 0
+        for item in people:
+            status = item.get("budget")
+            if (
+                not status
+                or not status["alert"]
+                or not status["notifyEnabled"]
+                or status["pending"]
+            ):
+                continue
+            pending += 1
+            identity_key = (item.get("id", HOST), status["month"])
+            if status["capped"]:
+                keys.add((*identity_key, "cap"))
+            elif status["warning"]:
+                keys.add((*identity_key, "warn"))
+            if status["reason"]:
+                keys.add((*identity_key, status["reason"]))
+            if status["unknown"]:
+                keys.add((*identity_key, "uncertain"))
+        with self.guard:
+            changed = bool(keys - self.by_notice)
+            self.by_notice.update(keys)
+            self.by_notice = {key for key in self.by_notice if key[1] == self.budgets.month()}
+        return pending, changed
+
+    def _budget_command(self, op, person, req):
+        if not person:
+            raise Problem("请先保存这位家人。")
+        with self.store.lock:
+            cfg = self._cfg(person)
+            if op == "budget":
+                return self.budgets.get(person, cfg, detail=True)
+            if op != "backupModels":
+                return self.budgets.change(person, cfg, req)
+            if req.get("identity") != identity(cfg):
+                raise Problem("模型设置已更新，重新打开后再试。")
+            old = self.budgets.old_backup(person, cfg, req.get("revision"))
+            if self.store.demo:
+                return dict(models=["demo-light", "demo-plus"])
+            connection = req.get("connection")
+            if not isinstance(connection, dict):
+                raise Problem("请选择备用连接。")
+            if connection.get("provider") == "same":
+                target = cfg
+            else:
+                fields = {
+                    k: connection[k]
+                    for k in ("provider", "base", "secret", "forgetKey")
+                    if k in connection
+                }
+                target = profile({"name": "验证", **fields}, old, self.store.sponsor)
+            if not target.get("base") or not (
+                target.get("secret") or target["provider"] in ("sponsor", "local")
+            ):
+                raise Problem("请填写备用接口和密钥。")
+        with self.guard:
+            if person in self.lookup or len(self.lookup) >= 3:
+                raise Problem("正在获取可用模型，请稍等。")
+            self.lookup.add(person)
+        try:
+            values = self.model.models(target)
+            self.budgets.old_backup(person, cfg, req.get("revision"))
+            return dict(models=values)
+        finally:
+            with self.guard:
+                self.lookup.discard(person)
+
     def execute(self, req):
         """Use the same strict, allow-listed RPC in the native and standalone clients."""
         if self.closed.is_set() or not isinstance(req, dict):
@@ -312,13 +427,9 @@ class FamilyService:
         if not isinstance(person, str) or type(rev) is not int:
             raise Problem("请重新打开设置。")
         if op == "list":
-            return dict(
-                people=self.store.people(),
-                demo=self.store.demo,
-                images=self.photos,
-                sponsor=self.store.sponsor,
-                host=self.host() if self.host else None,
-            )
+            return self.list_people()
+        if op in ("budget", "saveBudget", "reconcile", "resetRoute", "backupModels"):
+            return self._budget_command(op, person, req)
         if op == "hostRead" or op == "hostSave":
             if not self.host:
                 raise Problem("原有助手没有接入。")
@@ -330,14 +441,17 @@ class FamilyService:
                 raise Problem("请输入记忆。")
             return self.store.host_memory("default", req["memory"], rev)
         if op == "get":
-            return self.store.detail(person)
+            with self.store.lock:
+                info = self.store.detail(person)
+                info["budget"] = self.budgets.get(person, self._cfg(person))
+                return info
         if op == "save":
             data = req.get("settings")
             if not isinstance(data, dict) or (data.get("images") and not self.photos):
                 raise Problem("设置不完整或尚未安装图片支持。")
             person = self.store.save(person, rev, data)
             self.pair.cancel(person)
-            return self.store.detail(person)
+            return self.execute(dict(action="get", id=person))
         if op == "models":
             return dict(models=self.models(person, rev, req.get("connection")))
         if op == "pair":
@@ -364,7 +478,7 @@ class FamilyService:
             self.store.manage(person, rev, op)
             self.pair.cancel(person)
             self._sync()
-            return self.store.detail(person) if op != "delete" else {}
+            return self.execute(dict(action="get", id=person)) if op != "delete" else {}
         raise Problem("当前版本不支持该操作。")
 
     def dispatch(self, req):
