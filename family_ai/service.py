@@ -7,6 +7,7 @@ from . import photos
 from .instance import Lease
 from .providers import ModelClient, Failure, Problem, profile, make_body
 from .budget import BudgetBook, HOST, identity
+from .recovery import Recovery
 from .pricing import estimate_size
 from .wechat import WeChat, HOME, incoming, split_text, STOP_WORDS
 
@@ -103,6 +104,11 @@ class FamilyService:
         self.host = host
         self.host_cfg = host_cfg
         self.budgets = BudgetBook(store)
+        self.recovery = Recovery(self.budgets, self.model)
+        self.host_token = None
+        self.host_checked = None
+        self.check_thread = None
+        self._store_closed = False
         self.photos = photos.available()
         self.closed = threading.Event()
         self.pair = Pairing(self)
@@ -115,6 +121,71 @@ class FamilyService:
     def begin(self):
         self.auto = True
         self._sync()
+        with self.guard:
+            if not self.closed.is_set() and not self.store.demo and self.check_thread is None:
+                self.check_thread = threading.Thread(
+                    target=self._watch_recovery, daemon=True, name="api-recovery"
+                )
+                self.check_thread.start()
+
+    def _close_if_idle(self):
+        with self.guard:
+            if (
+                self.closed.is_set()
+                and not self.workers
+                and self.check_thread is None
+                and not self._store_closed
+            ):
+                self.store.close()
+                self._store_closed = True
+
+    def _watch_recovery(self):
+        try:
+            # A single worker per manager. Missed checks during sleep never form a queue.
+            while not self.closed.wait(15):
+                try:
+                    self.check_recovery()
+                except Exception:
+                    # No raw service exceptions or personal details belong in the UI.
+                    continue
+        finally:
+            with self.guard:
+                self.check_thread = None
+                self._close_if_idle()
+
+    def check_recovery(self):
+        if self.store.demo or self.closed.is_set():
+            return
+        people = self.store.active()
+        if self.host_token is not None and self.host_cfg is not None:
+            people.insert(0, (HOST, None))
+        for owner, generation in people:
+            if self.closed.is_set():
+                return
+            try:
+                if self.recovery.due(owner):
+                    self._check_one(owner, generation)
+            except Exception:
+                continue
+
+    def _check_one(self, owner, generation):
+        expected = self.host_token() if owner == HOST else generation
+        if expected is None:
+            return
+
+        def active():
+            if self.closed.is_set():
+                return False
+            try:
+                if owner == HOST:
+                    return self.host_token() == expected
+                return self.store.current(owner, expected)
+            except Exception:
+                return False
+
+        if active():
+            cfg = self._cfg(owner)
+            self.recovery.run(owner, cfg, active, self.host_checked if owner == HOST else None)
 
     def _sync(self):
         if not self.auto or self.closed.is_set() or self.store.demo:
@@ -132,9 +203,7 @@ class FamilyService:
         # Long polls may still be unwinding. They are unable to commit or send.
         with self.pair.lock:
             self.pair.flows.clear()
-        with self.guard:
-            if not self.workers:
-                self.store.close()
+        self._close_if_idle()
 
     def valid(self, person, gen):
         return not self.closed.is_set() and self.store.current(person, gen)
@@ -173,9 +242,7 @@ class FamilyService:
             if not self.closed.is_set():
                 self._sync()
             else:
-                with self.guard:
-                    if not self.workers:
-                        self.store.close()
+                self._close_if_idle()
 
     def cycle(self, person, gen):
         if not self.valid(person, gen):

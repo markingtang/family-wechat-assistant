@@ -9,6 +9,8 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 
 EFFORTS = dict(
     auto="跟随模型",
@@ -36,9 +38,10 @@ class Problem(Exception):
 
 
 class Failure(Problem):
-    def __init__(self, code, usage=None):
+    def __init__(self, code, usage=None, *, retry_after=0):
         self.code = code
         self.usage = usage
+        self.retry_after = retry_after
         super().__init__(
             {
                 "auth": "连接未获授权，请核对密钥或微信绑定。",
@@ -198,6 +201,7 @@ EXHAUSTED = frozenset(
         "insufficient_credits",
         "api_key_spend_limit_exceeded",
         "organization_usage_limit_exceeded",
+        "organization_spend_limit_exceeded",
         "project_spend_limit_exceeded",
         "usage_limit_reached",
         "insufficient_user_quota",
@@ -219,6 +223,22 @@ def error_code(status, obj):
     if status == 503 and "server_is_overloaded" in tags:
         return "busy"
     return "invalid" if status < 500 else "offline"
+
+
+def _retry_delay(headers):
+    """Both delay formats and HTTP dates, without retaining the error response."""
+    delay = 0
+    for name, divisor in (("retry-after-ms", 1000), ("Retry-After", 1)):
+        value = (headers.get(name) or "").strip()
+        if re.fullmatch(r"\d{1,13}", value):
+            delay = max(delay, (int(value) + divisor - 1) // divisor)
+        elif value and divisor == 1:
+            try:
+                delta = parsedate_to_datetime(value) - datetime.now(timezone.utc)
+                delay = max(delay, int(delta.total_seconds()) + 1)
+            except (TypeError, ValueError, OverflowError):
+                pass
+    return min(delay, 315360000)
 
 
 def request_json(url, headers, body=None, timeout=22, *, limit=2_000_000):
@@ -254,7 +274,9 @@ def request_json(url, headers, body=None, timeout=22, *, limit=2_000_000):
         finally:
             e.close()
         raise Failure(
-            error_code(e.code, detail), detail.get("usage") if isinstance(detail, dict) else None
+            error_code(e.code, detail),
+            detail.get("usage") if isinstance(detail, dict) else None,
+            retry_after=_retry_delay(e.headers or {}),
         ) from None
     except (OSError, urllib.error.URLError, socket.timeout) as exc:
         raise Failure("offline") from exc
@@ -390,7 +412,7 @@ class ModelClient:
         self.sponsor = sponsor
         self.http = http
 
-    def _call(self, cfg, method, body=None):
+    def _call(self, cfg, method, body=None, *, timeout=None):
         preset = cfg["provider"]
         base = cfg["base"]
         if preset == "sponsor":
@@ -410,8 +432,54 @@ class ModelClient:
             f"{base}/{method}",
             {"Authorization": f"Bearer {key}"} if key else {},
             body,
-            timeout=60 if body else 15,
+            timeout=timeout or (60 if body else 15),
         )
+
+    def check_openai(self, cfg, max_tokens):
+        """A bounded inference on the paid route. Never format or load a conversation."""
+        if (
+            cfg.get("provider") not in ("openai", "sponsor")
+            or cfg.get("base") != PRESETS["openai"][1]
+            or not valid_model(cfg.get("model"))
+            or type(max_tokens) is not int
+            or not 16 <= max_tokens <= 128
+        ):
+            raise Failure("invalid")
+        body = dict(
+            model=cfg["model"], input="Reply only OK.", store=False, max_output_tokens=max_tokens
+        )
+        # Use a supported low effort for the current reasoning models. No history or tools.
+        if re.match(r"^gpt-[67](?:\.|-|$)", cfg["model"]):
+            body["reasoning"] = {"effort": "low"}
+        result = self._call(cfg, "responses", body, timeout=18)
+        if not isinstance(result, dict):
+            raise Failure("format")
+        usage = result.get("usage")
+        if result.get("error"):
+            raise Failure(error_code(200, result), usage)
+        try:
+            output = "".join(
+                part["text"]
+                for row in result["output"]
+                if row["type"] == "message"
+                and row.get("role", "assistant") == "assistant"
+                and row.get("status", "completed") == "completed"
+                for part in row["content"]
+                if part["type"] == "output_text"
+            )
+            matched = result["model"] == cfg["model"] or re.fullmatch(
+                re.escape(cfg["model"]) + r"-\d{4}-\d\d-\d\d", result["model"]
+            )
+            if (
+                not matched
+                or result.get("status") != "completed"
+                or result.get("object", "response") != "response"
+                or output.strip().rstrip(".!。！").upper() != "OK"
+            ):
+                raise Failure("format", usage)
+        except (TypeError, KeyError, AttributeError):
+            raise Failure("format", usage) from None
+        return Usage(usage)
 
     def models(self, cfg):
         options = self._call(cfg, "models").get("data")

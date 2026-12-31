@@ -21,9 +21,11 @@ from .pricing import (
     units,
     audio_fee,
 )
-from .providers import Failure, Problem, choices, profile, ready, valid_model
+from .providers import Failure, Problem, choices, profile, ready, valid_model, PRESETS
 
 HOST = "@host"
+RETURN_MINUTES = (0, 15, 30, 60, 180, 360)
+CHECK_OUTPUT = 128
 NO_CHARGE = {"auth", "quota", "rate", "busy", "invalid", "unsupported", "changed"}
 REASONS = {
     "quota": "主 API 额度不足",
@@ -48,6 +50,30 @@ def identity(cfg):
     return hashlib.sha256(json.dumps(payload, ensure_ascii=False).encode()).hexdigest()
 
 
+def supports_return(cfg, backup):
+    return bool(
+        cfg.get("provider") in ("sponsor", "openai")
+        and cfg.get("base") == PRESETS["openai"][1]
+        and backup
+        and backup["connection"]["provider"] == "local"
+    )
+
+
+def schedule_return(data, now, minimum=0, *, reset=False):
+    period = data["policy"].get("returnMinutes", 0)
+    if not period or not data["quota"]:
+        data.pop("returnState", None)
+        return
+    state = data.setdefault("returnState", {})
+    if reset or not state.get("next"):
+        state.update(
+            next=max(int(now) + period * 60, state.get("retryAt", 0)), result="waiting", last=0
+        )
+    if minimum:
+        state["retryAt"] = max(state.get("retryAt", 0), int(now) + minimum)
+        state["next"] = max(state["next"], state["retryAt"])
+
+
 def initial(cfg):
     return dict(
         currency=default_currency(cfg),
@@ -59,6 +85,7 @@ def initial(cfg):
         backup=None,
         early=False,
         busy=False,
+        returnMinutes=0,
         fingerprint=identity(cfg),
     )
 
@@ -130,6 +157,9 @@ def validate_policy(raw, cfg, old, sponsor, demo):
     if measured and not resolve_rate(cfg, x["primary"], currency):
         raise Problem("当前主模型没有相同币种的参考价，请填主模型单价。")
     backup = raw.get("backup")
+    period = raw.get("returnMinutes", 0)
+    if type(period) is not int or period not in RETURN_MINUTES or (period and not backup):
+        raise Problem("请选择自动切回的检查间隔。")
     if backup is not None:
         if not isinstance(backup, dict) or raw.get("consent") is not True:
             raise Problem("请确认这位家人同意使用备用连接和相同的记忆。")
@@ -142,6 +172,9 @@ def validate_policy(raw, cfg, old, sponsor, demo):
         if measured and not resolve_rate(alt, rate, currency):
             raise Problem("请填写备用模型单价，或确认本机模型免费。")
         x["backup"] = dict(connection=con, rate=rate, vision=backup.get("vision") is True)
+        if period and not supports_return(cfg, x["backup"]):
+            raise Problem("自动切回需要使用 OpenAI 主连接和本机备用模型。")
+        x["returnMinutes"] = period
         x["early"] = raw.get("early", False) and measured and x["warn"]
         x["busy"] = raw.get("busy", False)
     return x
@@ -152,6 +185,7 @@ def public_policy(policy):
         k: policy[k]
         for k in ("currency", "limit", "percent", "notify", "warn", "primary", "early", "busy")
     }
+    visible["returnMinutes"] = policy.get("returnMinutes", 0)
     b = policy["backup"]
     if b:
         c = b["connection"]
@@ -194,7 +228,11 @@ def threshold(policy):
 
 
 def totals(row):
-    wait = row["held"] + (row["pending"] or {}).get("amount", 0)
+    wait = (
+        row["held"]
+        + (row["pending"] or {}).get("amount", 0)
+        + (row.get("check") or {}).get("amount", 0)
+    )
     return row["spent"] + wait, wait
 
 
@@ -240,7 +278,16 @@ def report(data, cfg):
         if (warning or capped or row["unknown"] or using or reason)
         else ""
     )
+    state = data.get("returnState", {})
     return dict(
+        recovery=dict(
+            minutes=pol.get("returnMinutes", 0),
+            next=state.get("next", 0),
+            last=state.get("last", 0),
+            result=state.get("result", ""),
+            checking=bool(row.get("check")),
+            checks=row.get("checks", 0),
+        ),
         currency=pol["currency"],
         month=row["month"],
         limit=pol["limit"],
@@ -257,7 +304,7 @@ def report(data, cfg):
         alert=severity,
         notifyEnabled=pol["warn"],
         adjusted=row["adjusted"],
-        pending=bool(row["pending"]),
+        pending=bool(row["pending"] or row.get("check")),
         reason=reason,
         message=REASONS.get(reason, ""),
         active=using,
@@ -310,7 +357,17 @@ class BudgetBook:
                 held=row["held"] + pending["amount"],
                 reason="uncertain",
             )
-        if row["month"] != now and not row["pending"]:
+        check = row.get("check")
+        if check and check["key"] not in self.live:
+            # A crash never rolls back the cooldown or silently releases a reservation.
+            row.update(
+                check=None,
+                unknown=row["unknown"] + 1,
+                held=row["held"] + check["amount"],
+                unpriced=row.get("unpriced", False) or not check["amount"],
+            )
+            data.setdefault("returnState", {}).update(result="interrupted", last=check["at"])
+        if row["month"] != now and not row["pending"] and not row.get("check"):
             data["previous"] = row
             data["row"] = fresh(now)
         return data
@@ -353,8 +410,8 @@ class BudgetBook:
                 or req.get("identity") != identity(cfg)
             ):
                 raise Problem("模型或费用设置已变化，请重新打开后核对。")
-            if r["pending"]:
-                raise Problem("正在处理一条消息，请稍后保存。")
+            if r["pending"] or r.get("check"):
+                raise Problem("有消息或可用性检查正在处理，请稍后保存。")
             action = req.get("action")
             if action == "saveBudget":
                 new = validate_policy(
@@ -369,9 +426,13 @@ class BudgetBook:
                 if p["fingerprint"] != new["fingerprint"] or not new["backup"]:
                     data["quota"] = False
                 data["policy"] = new
+                schedule_return(
+                    data, self.store.clock(), reset=p.get("returnMinutes") != new["returnMinutes"]
+                )
                 r.update(reason="", using=False)
             elif action == "resetRoute" and req.get("confirm") is True:
                 data["quota"] = False
+                data.pop("returnState", None)
                 r.update(reason="", using=False)
             elif action == "reconcile" and req.get("confirm") is True:
                 if req.get("stamp") != data["stamp"] or req.get("month") != r["month"]:
@@ -471,7 +532,7 @@ class BudgetBook:
             raise Failure("budget")
         return ticket
 
-    def _settle(self, ticket, usage, code):
+    def _settle(self, ticket, usage, code, retry_after=0):
         try:
             with self.store.tx() as c:
                 if (
@@ -507,6 +568,13 @@ class BudgetBook:
                         row["reason"] = "quota" if pol["backup"] else "primaryFail"
                 elif code and ticket.backup:
                     row.update(reason="backupFail", using=False)
+                if code == "quota" and not ticket.backup:
+                    schedule_return(data, self.store.clock(), retry_after, reset=True)
+                # An already-issued local answer may finish after a successful check.
+                if ticket.backup and ticket.reason == "quota" and not data["quota"]:
+                    row.update(
+                        using=False, reason="uncertain" if row["reason"] == "uncertain" else ""
+                    )
                 retry = bool(
                     not ticket.backup
                     and pol["backup"]
@@ -531,7 +599,12 @@ class BudgetBook:
                 answer, count = generate(ticket.cfg)
             except BaseException as exc:
                 code = exc.code if isinstance(exc, Failure) else "offline"
-                if self._settle(ticket, getattr(exc, "usage", None), code) and guard():
+                if (
+                    self._settle(
+                        ticket, getattr(exc, "usage", None), code, getattr(exc, "retry_after", 0)
+                    )
+                    and guard()
+                ):
                     force = code
                     revision = ticket.revision
                     continue
@@ -583,4 +656,5 @@ class BudgetBook:
             data = self._read(c, HOST, cfg)
             data["quota"] = bool(data["policy"]["backup"])
             data["row"]["reason"] = "quota" if data["quota"] else "primaryFail"
+            schedule_return(data, self.store.clock())
             self._write(c, HOST, data)

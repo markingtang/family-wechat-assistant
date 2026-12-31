@@ -29,6 +29,7 @@ FILES = [
     "family_ai/tray.py",
     "family_ai/pricing.py",
     "family_ai/budget.py",
+    "family_ai/recovery.py",
     "family_ai/instance.py",
     "family_ai/photos.py",
     "family_ai/providers.py",

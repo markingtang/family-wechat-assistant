@@ -294,7 +294,9 @@
       const n = Number(value);
       const sign = kind === "CNY" ? "¥" : "$";
       if (n > 0 && n < 0.000001) return "<" + sign + "0.000001";
-      return sign + n.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 6 });
+      return (
+        sign + n.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 6 })
+      );
     };
     function budgetText(x) {
       if (!x) return "设置月预算、费用提醒和备用模型";
@@ -308,7 +310,44 @@
       else if (x.warning) pieces.push("已到提醒线");
       if (x.active) pieces.push("备用 · " + humanModel(x.backupModel));
       else if (x.message && x.reason !== "uncertain") pieces.push(x.message);
+      if (x.exhausted && !x.review && x.recovery?.minutes)
+        pieces.push(x.recovery.checking ? "检查主模型中" : "恢复后自动切回");
       return pieces.join(" · ");
+    }
+    const periods = { 15: "15 分钟", 30: "30 分钟", 60: "1 小时", 180: "3 小时", 360: "6 小时" };
+    function recoveryText(x) {
+      const s = x.recovery;
+      if (!s?.minutes || x.review) return "";
+      const time = (t) =>
+        new Date(t * 1000).toLocaleString("zh-CN", {
+          month: "numeric",
+          day: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: false,
+        });
+      if (!x.exhausted) {
+        if (s.result === "restored") return time(s.last) + " 已自动切回主模型，检查已停止";
+        return "自动切回已开启 · 仅在 OpenAI 额度不足后每 " + periods[s.minutes] + " 检查一次";
+      }
+      if (s.checking) return "正在检查 OpenAI 可用性，本机回复不受影响";
+      const state = {
+        quota: "额度仍不足",
+        rate: "暂时限流",
+        busy: "服务繁忙",
+        offline: "连接未成功",
+        format: "未收到有效回复",
+        auth: "请核对主连接授权",
+        invalid: "请核对主模型设置",
+        changed: "设置已变更",
+        interrupted: "上次检查中断",
+        budget: "已到提醒线或预算不足，暂停付费检查",
+      };
+      if (s.result === "budget") return state.budget;
+      const previous = s.last
+        ? time(s.last) + " " + (state[s.result] || "尚未恢复")
+        : "恢复后自动切回";
+      return previous + (s.next ? " · 下次检查 " + time(s.next) : "");
     }
     function moneyLink(d, host = false) {
       const link = $("button", "fa-row fa-fee-link");
@@ -468,6 +507,7 @@
         if (x.threshold) details.push("提醒线 " + cash(x.threshold));
         if (+x.reserved) details.push("预留 " + cash(x.reserved));
         if (x.calls) details.push(x.calls + " 次调用");
+        if (x.recovery?.checks) details.push("本月检查 " + x.recovery.checks + " 次");
         if (x.adjusted) details.push("已手动校准");
         if (x.pending) details.push("正在计费");
         if (details.length) summary.append($("small", "fa-cost-line", details.join("　·　")));
@@ -492,10 +532,16 @@
           );
         }
         if (notes.length) summary.append($("div", "fa-cost-alert", notes.join("")));
+        const recovery = recoveryText(x);
+        if (recovery) {
+          const message = $("small", "fa-cost-line", recovery);
+          message.setAttribute("role", "status");
+          summary.append(message);
+        }
         const repair = button("校准本月已用", disabledWhileDirty(reconcile), "fa-link");
         repair.disabled = x.pending;
         const items = group("fa-bill-ops", repair);
-        if (x.exhausted) {
+        if (x.exhausted && !x.recovery?.checking) {
           items.append(
             button(
               "切回主模型",
@@ -619,7 +665,12 @@
           line("缓存命中", cached),
         );
         const priceTitle = $("span", "fa-label");
-        const row = group("fa-priced", group("fa-price-top", priceTitle, costMode), custom, infoLine);
+        const row = group(
+          "fa-priced",
+          group("fa-price-top", priceTitle, costMode),
+          custom,
+          infoLine,
+        );
         function redraw(initial = false) {
           const opts = { auto: "参考单价", manual: "自填单价" };
           if (kind() === "local") opts.free = "确认本机免费";
@@ -689,6 +740,21 @@
         () => snapshot.primaryModel,
       );
       const spareRate = rateFields("备用模型", alt?.rate, altSource, () => model.value);
+      const interval = select(
+        "自动切回主模型",
+        {
+          0: "关闭，手动切回",
+          ...Object.fromEntries(
+            Object.entries(periods).map(([key, duration]) => [key, "每 " + duration + " 检查"]),
+          ),
+        },
+        p.returnMinutes || 0,
+      );
+      const intervalRow = line(
+        "自动切回主模型",
+        interval,
+        "仅因 OpenAI 额度不足切到本机时检查。用固定短句验证主模型，不发送聊天和记忆。成功后自动切回并停止检查，可能产生少量费用。",
+      );
       const listed = $("small", "fa-help fa-apinote");
       const fallbackForm = group(
         "fa-backup-row",
@@ -703,6 +769,7 @@
         ),
         pick,
         spareRate.row,
+        intervalRow,
         earlyRow,
         busyRow,
         imgRow,
@@ -711,7 +778,10 @@
       const switcher = group("fa-form fa-fees-form", enableRow, fallbackForm);
       function switchProvider(reset) {
         const custom = ["compatible", "responses", "local"].includes(api.value);
+        intervalRow.hidden =
+          !["openai", "sponsor"].includes(snapshot.primaryProvider) || api.value !== "local";
         if (reset) {
+          interval.value = "0";
           key.value = "";
           permit.checked = false;
           pick.hidden = true;
@@ -846,6 +916,7 @@
             notify: finite || !warn.checked ? "" : threshold.value.trim(),
             early: early.checked && !earlyRow.hidden,
             busy: busy.checked,
+            returnMinutes: enable.checked && !intervalRow.hidden ? Number(interval.value) : 0,
             consent: permit.checked,
             backup: enable.checked
               ? {
@@ -859,7 +930,14 @@
           if (enable.checked && (api.value !== "same" || !alt || snapshot.review)) {
             ask(
               "启用备用模型？",
-              "仅 " + person.name + " 使用。切换后沿用本人的记忆，主备共用本月预算。",
+              "仅 " +
+                person.name +
+                " 使用。切换后沿用本人的记忆，主备共用本月预算。" +
+                (policy.returnMinutes
+                  ? "额度不足后每 " +
+                    periods[policy.returnMinutes] +
+                    " 检查主模型，检查可能产生少量费用。"
+                  : ""),
               "确认保存",
               go,
             );
@@ -1172,7 +1250,14 @@
     }
     function edit(d) {
       const n = transition(),
-        item = d || { name: "", model: "", effort: "auto", id: "", revision: 0, provider: "openai" };
+        item = d || {
+          name: "",
+          model: "",
+          effort: "auto",
+          id: "",
+          revision: 0,
+          provider: "openai",
+        };
       const saving = button(d ? "保存设置" : "保存家人", () => save(), "fa-primary", "check");
       const name = field("称呼", item.name, "text", 28);
       name.placeholder = "家人平时用的称呼";
@@ -1251,7 +1336,11 @@
           forget.checked = false;
           choicesList.hidden = true;
           base.value =
-            p === item.provider ? item.base || "" : p === "local" ? "http://127.0.0.1:11434/v1" : "";
+            p === item.provider
+              ? item.base || ""
+              : p === "local"
+                ? "http://127.0.0.1:11434/v1"
+                : "";
           optsModel.value =
             p === item.provider
               ? item.model || ""

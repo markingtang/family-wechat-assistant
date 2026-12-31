@@ -1,6 +1,6 @@
 # Family WeChat Assistant
 
-[中文](README.md) · [Portable Windows x64 download](https://github.com/markingtang/family-wechat-assistant/releases/download/v0.2.0/Family-WeChat-Assistant-v0.2.0-windows-x64.zip) · [Releases and checksums](https://github.com/markingtang/family-wechat-assistant/releases)
+[中文](README.md) · [Portable Windows x64 download](https://github.com/markingtang/family-wechat-assistant/releases/download/v0.3.0/Family-WeChat-Assistant-v0.3.0-windows-x64.zip) · [Releases and checksums](https://github.com/markingtang/family-wechat-assistant/releases)
 
 Manage a separate AI assistant for each family member on one trusted Windows PC. Each person talks through their own WeChat direct conversation. The manager has a Chinese-language interface.
 
@@ -22,11 +22,13 @@ Open a member's **预算与备用** page. Spending starts unlimited and automati
 
 With the member's consent, specify an alternate model on the same API or an independent connection. Explicit quota exhaustion can trigger a single switch. Early switching and temporary rate-limit fallback are optional. Both routes use the same member's budget, notes and enabled context. Once the cap is reached, only a confirmed free local route can continue. A timeout never sends the same request to another provider.
 
+For an official OpenAI API primary with a local fallback, choose a per-member interval under **自动切回主模型**. This option is off by default. Only explicit quota exhaustion starts the timer. Each check sends a short fixed prompt to the primary model and may incur a small charge against the same budget. No personal messages or memories are sent for checks. After the expected response arrives, checks stop and the next message returns to the primary. A local reply in progress can finish normally.
+
 To upgrade, exit the previous version from the tray and extract the new package to a fresh folder. Start it under the same Windows account to keep existing data. Cost tracking begins at upgrade. See [the illustrated guide in Chinese](docs/budget.md) for reconciliation and examples.
 
 ## Scope
 
-Use your own authorized API or local model. Providers include OpenAI Responses, DeepSeek, Kimi China, HTTPS-compatible APIs and local Chat Completions servers. API charges, availability and permitted uses depend on the provider. No credentials or subscriptions are included. Version 0.2.0 has been tested using offline fixtures and local endpoints. Live pairing and paid inference need verification in your own environment.
+Use your own authorized API or local model. Providers include OpenAI Responses, DeepSeek, Kimi China, HTTPS-compatible APIs and local Chat Completions servers. API charges, availability and permitted uses depend on the provider. No credentials or subscriptions are included. Version 0.3.0 has been tested using offline fixtures and local endpoints. Live pairing and paid inference need verification in your own environment.
 
 The management server listens on loopback only. Real data is kept under `%LOCALAPPDATA%\FamilyWechatAssistant\Standalone` with sensitive fields protected using Windows DPAPI. The Windows user managing the PC can view and edit long-term memory. Prompts, approved context and enabled media may be sent to the selected provider. Read [Security and privacy](SECURITY.md) before inviting anyone.
 
