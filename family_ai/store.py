@@ -186,6 +186,7 @@ class Store:
                 remember=cfg["remember"],
                 voice=cfg["voice"],
                 images=cfg["images"],
+                web=cfg.get("web", False),
                 recent=len(d["turns"]),
             )
         return item

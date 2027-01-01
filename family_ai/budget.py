@@ -24,6 +24,7 @@ from .pricing import (
 from .providers import Failure, Problem, choices, profile, ready, valid_model, PRESETS
 
 HOST = "@host"
+LOCAL_REPLY = object()
 RETURN_MINUTES = (0, 15, 30, 60, 180, 360)
 CHECK_OUTPUT = 128
 NO_CHARGE = {"auth", "quota", "rate", "busy", "invalid", "unsupported", "changed"}
@@ -120,6 +121,7 @@ def backup_config(raw, primary, old, sponsor):
 
 def route_config(primary, backup):
     alt = {**primary}
+    alt.pop("web", None)
     other = backup["connection"]
     if other["provider"] == "same":
         alt.update(model=other["model"], effort=other["effort"])
@@ -503,6 +505,10 @@ class BudgetBook:
                 else:
                     selected = {**cfg}
                     spec = p["primary"]
+                # A returned search context is not reliably bounded by a token cap.
+                # Do not opt into any web charges under a capped or custom-priced plan.
+                if ceiling or p["currency"] != "USD" or spec["mode"] != "auto":
+                    selected.pop("web", None)
                 rate = resolve_rate(selected, spec, p["currency"])
                 if rate is None:
                     pre = (0, None) if not ceiling and not p["notify"] else None
@@ -548,7 +554,9 @@ class BudgetBook:
                 row["pending"] = None
                 row["using"] = ticket.backup
                 row["reason"] = ticket.reason if ticket.backup else ""
-                if code not in NO_CHARGE or usage:
+                if (code not in NO_CHARGE or usage) and not (
+                    ticket.cfg["provider"] == "local" and usage is LOCAL_REPLY
+                ):
                     row["charges"] += 1
                     fee = ticket.rate.fee(usage) if ticket.rate else None
                     if fee is None:
@@ -609,7 +617,12 @@ class BudgetBook:
                     revision = ticket.revision
                     continue
                 raise
-            self._settle(ticket, getattr(count, "raw", None), "")
+            usage = (
+                LOCAL_REPLY
+                if count is LOCAL_REPLY and ticket.cfg["provider"] == "local"
+                else getattr(count, "raw", None)
+            )
+            self._settle(ticket, usage, "")
             if not guard():
                 raise Failure("changed")
             return answer, count

@@ -11,6 +11,7 @@
 - `family_ai/budget.py` 负责按成员预留、结算和切换，`pricing.py` 解析用量和单价。修改价格需更新核对日期、[依据](docs/budget.md)和测试。用本机模拟两个服务，检查切换只回复一次、旧密钥没有转发、费用能跨重启核对。
 - `family_ai/wechat.py` 和 `photos.py` 负责一对一私聊和可选图片。回复对象仅来自绑定记录。
 - `family_ai/__main__.py`、`tray.py` 和 `web/` 提供本机界面。管理入口只应在本机使用。
+- `family_ai/public_search.py` 提取公开检索词、校验检索结果与链接。`tests/test_web.py` 使用虚构地名和模拟接口检查敏感信息过滤、楼层、来源、用量、网络中断以及不同成员间的独立开关。请勿提交真实的搜索响应。
 
 ## 提交前验证
 
@@ -27,7 +28,7 @@ ruff format --check .
 ## Windows build
 
 ```sh
-python tools/build_windows.py --cache .cache --out dist/Family-WeChat-Assistant-v0.3.0-windows-x64.zip
+python tools/build_windows.py --cache .cache --out dist/Family-WeChat-Assistant-v0.4.0-windows-x64.zip
 ```
 
 The builder accepts only the explicitly listed project files and the pinned artifacts in `tools/windows-lock.json`. Use `--offline` with a verified cache. Choose a new output file for each build. Unzip into a fresh folder and test the demo, tray and optional libraries. Never distribute a working data directory. Include the SHA-256 and relevant license notices with a release.

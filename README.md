@@ -1,6 +1,6 @@
 # 家庭微信 AI 助手
 
-[English](README.en.md) · [下载 Windows x64 便携版](https://github.com/markingtang/family-wechat-assistant/releases/download/v0.3.0/Family-WeChat-Assistant-v0.3.0-windows-x64.zip) · [发布记录与校验值](https://github.com/markingtang/family-wechat-assistant/releases) · [使用说明](使用说明.txt)
+[English](README.en.md) · [下载 Windows x64 便携版](https://github.com/markingtang/family-wechat-assistant/releases/download/v0.4.0/Family-WeChat-Assistant-v0.4.0-windows-x64.zip) · [发布记录与校验值](https://github.com/markingtang/family-wechat-assistant/releases) · [使用说明](使用说明.txt)
 
 让家人在熟悉的微信里向 AI 提问。你在一台 Windows 电脑上选好服务商、模型和记忆，每位家人用自己的微信确认绑定，就能在各自的私聊里使用。
 
@@ -18,9 +18,17 @@
 
 **本机金额是估算。** 计费从升级后开始，不能据此判断整个平台账户还剩多少钱。参阅[预算、校准和备用连接说明](docs/budget.md)。
 
+## 让家人查地点和天气
+
+例如，家人可以问“帮我查一下江畔广场负一楼有哪些好吃的和好玩的”，也可以问“上海明天要带伞吗”。如果开启了最近对话，还可以接着问“那负二楼呢”。地名请尽量写全。助手会在检索完成、有网页引用时附上来源。店铺和开放时间可能变动。
+
+在「家人」中编辑一位成员，选择 OpenAI，打开「按需联网查询」并保存，再开启这位家人的自动回复。新建和升级的档案默认关闭查询。当前支持官方 GPT-6.3 Astra，推理强度请选择默认或轻及以上，使用美元自动计价、月预算不限制。备用模型不会继承联网权限。
+
+只对能识别的中文地点和天气问题尝试搜索。每次完成的网页搜索估算 0.01 美元，模型用量另计，含检索内容。详见[费用说明](docs/budget.md)与[搜索范围](SECURITY.md)。
+
 ## 先试用，接着再绑定
 
-1. 下载 [Windows 压缩包](https://github.com/markingtang/family-wechat-assistant/releases/download/v0.3.0/Family-WeChat-Assistant-v0.3.0-windows-x64.zip)，解压全部文件。便携版含运行环境，无需自己安装 Python。便携版未做代码签名，可用发布页的校验值核对下载。
+1. 下载 [Windows 压缩包](https://github.com/markingtang/family-wechat-assistant/releases/download/v0.4.0/Family-WeChat-Assistant-v0.4.0-windows-x64.zip)，解压全部文件。便携版含运行环境，无需自己安装 Python。便携版未做代码签名，可用发布页的校验值核对下载。
 2. 双击 **Demo.cmd**。用虚构资料试试添加家人、切换模型、预警、模拟绑定和删除。演示不会连接微信或调用模型，完全退出后数据清空。
 3. 准备正式使用时，双击 **Start.cmd**。点「添加家人」，填称呼、API 和模型。可以先保存不完整的档案，稍后补齐。
 4. 和家人说清选用的服务、管理者能看到什么、什么会保存在电脑上，以及如何删除。经本人同意后填写长期记忆，按需开启「接着上次聊」、图片和微信语音转写。
@@ -44,6 +52,7 @@
 | 模型与强度 | 可读取模型清单，也可填写模型 ID。不确定时选「跟随模型」。不同供应商和模型接受的强度不同，列表中可能包含非对话模型。 |
 | 记忆 | 明确写入的记忆在换模型后保留。最近对话可选，最多保留 6 轮截短的文字。更改称呼、接口、密钥或长期记忆时会清掉该成员的最近上下文。 |
 | 消息 | 支持文字，图片和语音转写分别开关。只处理当前消息的首张静态图片，需所选模型支持看图。语音只读微信附带的转写，没有转写时跳过。 |
+| 按需联网查询 | 每位成员单独开启。支持文字和微信语音转写。查询会提取公开地名、楼层、时间和问题类别。 |
 | 用量与暂停 | 每人有独立的调用、token 和受理计数。记录可能不完整，实际费用以供应商账单为准。修改主档案后需重新开启这位家人的回复。只改预算或备用设置时，新消息直接生效。 |
 
 长期记忆最多 4,000 个字符。管理者可在本机更正、清空或删除。使用者可以向自己的助手发送下面的文字指令，程序在本机处理这些指令。
@@ -61,7 +70,7 @@
 - 公开版是独立的本机管理工具，支持一对一私聊。不扫描电脑上的微信聊天，不提供云端托管、群聊、远程管理或代替用户操作电脑的能力。
 - 需要自行准备可用的模型服务及支持扫码的微信环境。项目不附赠额度，不收集会员密码、浏览器会话或个人订阅凭证。使用云端 API 可能收费，开通前请确认服务地区、费用和应用授权，例如 [OpenAI 支持的国家和地区](https://help.openai.com/en/articles/7947663-chatgpt-and-openai-api-supported-countries-and-territories) 与 [服务协议](https://openai.com/policies/services-agreement/)。
 - Windows 正式数据位于 `%LOCALAPPDATA%\FamilyWechatAssistant\Standalone`。敏感内容受当前 Windows 账户保护。管理员可以查看长期记忆。必要的提问、记忆和已开启的媒体会传给选定的模型服务。详见[安全与隐私](SECURITY.md)。
-- 0.3.0 已通过离线演示、并发计费、旧版升级、本机双接口切换和打包运行测试。真实微信绑定与付费模型的完整链路需要在使用者自己的环境核验。请先用不敏感的内容试用。
+- 0.4.0 已通过离线演示、查询与来源检查、并发计费、升级和打包运行测试。真实微信绑定与付费模型的完整链路需要在使用者自己的环境核验。请先用不敏感的内容试用。
 - 本项目由社区独立开发，与微信及模型供应商无隶属关系。上游登录及消息接口可能发生变化。反馈问题前请去掉个人资料、密钥、二维码和真实聊天内容。
 
 ## 从源码运行
@@ -78,7 +87,7 @@ python -m venv .venv
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests
-.\.venv\Scripts\python.exe tools\build_windows.py --cache .cache --out dist\Family-WeChat-Assistant-v0.3.0-windows-x64.zip
+.\.venv\Scripts\python.exe tools\build_windows.py --cache .cache --out dist\Family-WeChat-Assistant-v0.4.0-windows-x64.zip
 ```
 
 构建程序只打包列明的文件，按照 [Windows 版本清单](tools/windows-lock.json) 核验运行环境与依赖。已有缓存时可追加 `--offline`。详见[贡献说明](CONTRIBUTING.md)与[更新记录](CHANGELOG.md)。

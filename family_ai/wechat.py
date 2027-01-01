@@ -15,6 +15,25 @@ APP = {"iLink-App-Id": "bot", "iLink-App-ClientVersion": str(2 * 65536 + 2 * 256
 HOST = re.compile(r"(?:[a-z0-9-]+\.)*(?:weixin\.qq\.com|wechat\.com)")
 
 
+def receipt_kind(result):
+    """Keep an HTTP submission distinct from an explicit service acknowledgement."""
+    if not isinstance(result, dict):
+        return "uncertain"
+    codes = [result[k] for k in ("ret", "errcode") if k in result]
+    if result.get("error") or result.get("success") is False:
+        return "rejected"
+    if any(
+        type(c) is int and c != 0 or isinstance(c, str) and re.fullmatch(r"-?[1-9]\d*", c)
+        for c in codes
+    ):
+        return "rejected"
+    if codes and all((type(c) is int and c == 0) or c == "0" for c in codes):
+        return "accepted"
+    if not result:
+        return "submitted"
+    return "uncertain"
+
+
 def trusted_base(base):
     if not isinstance(base, str) or not re.fullmatch(r"https://[a-z0-9.-]+/?", base):
         raise Failure("format")
@@ -104,6 +123,12 @@ def incoming(message, b, cfg):
         image=image if not skip else None,
         skip=skip,
         typed=typed,
+        single_public_input=(
+            len(items) == 1
+            and isinstance(items[0], dict)
+            and not items[0].get("ref_msg")
+            and not image
+        ),
         stop=text in STOP_WORDS,
     )
 
@@ -210,8 +235,5 @@ class WeChat:
             item_list=[dict(type=1, text_item=dict(text=text))],
         )
         result = self._post(b, "sendmessage", dict(msg=payload), 16)
-        if result.get("ret") or result.get("errcode"):
-            return "rejected"
-        if result.get("ret") == 0 or result.get("errcode") == 0:
-            return "accepted"
-        return "uncertain"
+        kind = receipt_kind(result)
+        return "uncertain" if kind == "submitted" else kind

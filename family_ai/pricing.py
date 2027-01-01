@@ -5,6 +5,7 @@ import json
 import re
 
 from .providers import Problem
+from .public_search import COST_USD
 
 UNIT = 1_000_000_000_000
 PPM = 1_000_000
@@ -114,7 +115,16 @@ class Rate:
         inc, price, cached, creation = self.incoming, self.outgoing, self.cached, self.write
         if self.astra and inp > 272_000:
             inc, price, cached, creation = 16 * PPM, 60 * PPM, 800_000, 20 * PPM
-        return (inp - hit - write) * inc + out * price + hit * cached + write * creation
+        searches = usage.get("web_search_calls", 0)
+        if type(searches) is not int or not 0 <= searches <= 100:
+            return None
+        return (
+            (inp - hit - write) * inc
+            + out * price
+            + hit * cached
+            + write * creation
+            + searches * COST_USD
+        )
 
 
 def resolve_rate(cfg, spec, currency):

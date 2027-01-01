@@ -1427,6 +1427,19 @@
         "使用微信随消息提供的转写文字。没有转写时跳过。",
         d?.voice,
       );
+      const [lookup, web] = toggle(
+        "按需联网查询",
+        "仅 OpenAI 官方 GPT-6.3 Astra、美元自动计价且预算不限时可用。只查公开地点和天气，每次搜索约 0.01 美元，另计模型用量。不会把记忆和整段对话用来搜索。",
+        d?.web,
+      );
+      function updateWeb() {
+        const eligible = ["openai", "sponsor"].includes(pick.value);
+        lookup.hidden = !eligible;
+        web.disabled = !eligible;
+        if (!eligible) web.checked = false;
+      }
+      pick.addEventListener("change", updateWeb);
+      updateWeb();
       images.disabled = !info.images;
       mem.append(context);
       const [clearRecent, forgetTurns] = toggle(
@@ -1436,7 +1449,7 @@
       );
       clearRecent.hidden = !d?.recent;
       mem.append(clearRecent);
-      const options = group("fa-form", image, audio);
+      const options = group("fa-form", image, audio, lookup);
       const pauseNote = $(
         "small",
         "fa-help",
@@ -1470,6 +1483,7 @@
               remember: remember.checked,
               images: images.checked,
               voice: voice.checked,
+              web: web.checked && !web.disabled,
             };
             const result = await call("save", { ...targets, settings });
             if (!alive(seq)) return;

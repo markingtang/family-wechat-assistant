@@ -3,7 +3,7 @@
 import secrets
 import threading
 import time
-from . import photos
+from . import photos, public_search
 from .instance import Lease
 from .providers import ModelClient, Failure, Problem, profile, make_body
 from .budget import BudgetBook, HOST, identity
@@ -322,12 +322,43 @@ class FamilyService:
             text = text or "请帮我看一下这张图片。"
             size = estimate_size(make_body(cfg, text, d["turns"], photo)[1])
 
+            lookup = None
+            looked_up = False
+            if (
+                cfg.get("web")
+                and public_search.supported(cfg)
+                and not photo
+                and event.get("single_public_input")
+            ):
+                history = [t[0] for t in d["turns"][-2:]] if cfg["remember"] else []
+                lookup = public_search.recent_question(text, history)
+
             def generate(selected):
+                nonlocal looked_up
+                looked_up = False
+                if lookup and selected.get("web") and public_search.supported(selected):
+                    looked_up = True
+                    answer, used = self.model.search(selected, lookup)
+                    return answer or public_search.no_results(
+                        lookup, not used.raw.get("web_search_calls")
+                    ), used
                 return self.model.generate(selected, text, d["turns"], photo)
 
-            answer, tokens = self.budgets.answer(
-                person, cfg, size, generate, lambda: self.valid(person, gen), photo=bool(photo)
-            )
+            try:
+                answer, tokens = self.budgets.answer(
+                    person, cfg, size, generate, lambda: self.valid(person, gen), photo=bool(photo)
+                )
+            except Failure as exc:
+                if not looked_up or exc.code not in {
+                    "offline",
+                    "rate",
+                    "busy",
+                    "invalid",
+                    "format",
+                }:
+                    raise
+                answer, tokens = public_search.no_results(lookup, True), 0
+                local = answer
         if not self.valid(person, gen):
             return
         parts = split_text(answer)

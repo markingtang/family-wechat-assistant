@@ -14,6 +14,13 @@
 * 暂停或删除不能撤回已发送给微信和模型提供商的请求。删除本地数据不会删除平台副本、系统备份或已发出的微信消息。过期和结果不明的消息不会自动补发。
 * 扫码前核对对象。已在其他客户端使用的微信账号重新扫码，可能导致原会话失效。每位家人只保留一个接收客户端。
 
+## 网页搜索
+
+* 查询默认关闭。请与家人确认可否把提问中的公开地名、楼层、时间和问题类别交给 OpenAI 搜索。地名有时也能反映行程。程序不读取设备定位。
+* 仅处理单条文字或微信语音转写，不对引用、图片、混合消息或识别到的敏感内容发起网页检索。启用最近对话时，短追问可在本地参考前两条提问中的地点和需求。搜索请求不附带原始历史、附件或长期记忆。
+* 识别规则可能漏判。请避免在地点问题中夹带私人信息。不触发搜索时，普通回复仍按成员配置使用所选模型和已开启的上下文。
+* 只引用响应中带有来源标记的 HTTPS 链接。网页内容可能出错或过期。点击后将由浏览器访问对应网站，请勿向陌生页面提供验证码或付款。
+
 ## Reporting
 
 Use GitHub's private vulnerability reporting when available. Otherwise request a private contact without posting sensitive details. Never attach live credentials, transcripts, profile databases, private screenshots or pairing codes. Only the latest release is maintained at this stage.
