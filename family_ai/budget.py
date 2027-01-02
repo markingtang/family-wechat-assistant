@@ -122,6 +122,7 @@ def backup_config(raw, primary, old, sponsor):
 def route_config(primary, backup):
     alt = {**primary}
     alt.pop("web", None)
+    alt.pop("webAuto", None)
     other = backup["connection"]
     if other["provider"] == "same":
         alt.update(model=other["model"], effort=other["effort"])

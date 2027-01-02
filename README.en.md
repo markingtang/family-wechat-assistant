@@ -1,6 +1,6 @@
 # Family WeChat Assistant
 
-[中文](README.md) · [Portable Windows x64 download](https://github.com/markingtang/family-wechat-assistant/releases/download/v0.4.0/Family-WeChat-Assistant-v0.4.0-windows-x64.zip) · [Releases and checksums](https://github.com/markingtang/family-wechat-assistant/releases)
+[中文](README.md) · [Portable Windows x64 download](https://github.com/markingtang/family-wechat-assistant/releases/download/v0.5.0/Family-WeChat-Assistant-v0.5.0-windows-x64.zip) · [Releases and checksums](https://github.com/markingtang/family-wechat-assistant/releases)
 
 Manage a separate AI assistant for each family member on one trusted Windows PC. Each person talks through their own WeChat direct conversation. The manager has a Chinese-language interface.
 
@@ -26,17 +26,19 @@ For an official OpenAI API primary with a local fallback, choose a per-member in
 
 To upgrade, exit the previous version from the tray and extract the new package to a fresh folder. Start it under the same Windows account to keep existing data. Cost tracking begins at upgrade. See [the illustrated guide in Chinese](docs/budget.md) for reconciliation and examples.
 
-## Public place and weather searches
+## Let the assistant decide when to search
 
-Edit one member, choose OpenAI and enable “按需联网查询”. Save and turn on replies for that member again. Search is off by default, including on upgrade. It supports Chinese questions about named public places and local weather, from text or a WeChat voice transcript. Short follow-ups can reuse a place or floor from the last two questions if recent context is enabled.
+Edit a member, select OpenAI and turn on “按需联网查询” for place and weather lookups. Enable “AI 自主判断” to let the model request a public fact check on other topics. Save and re-enable replies for that member. Upgrades preserve the previous setting and leave the new option off.
 
-The search request contains public terms such as the place, floor, date and category. It omits saved memory, raw chat history and attachments. The assistant requires a completed search and HTTPS citations before showing sourced results. Check the linked pages for changes to a venue or opening hours.
+For example, a question about the latest stable software release can trigger a lookup. Rewriting a note usually needs only a direct response. Say “不要联网” to skip search. Only individual text messages and WeChat transcripts are eligible.
 
-This option requires the official OpenAI GPT-6.3 Astra primary connection, reasoning enabled, automatic USD pricing and an uncapped budget. Fallback models do not use search. Each completed lookup adds an estimated USD 0.01 plus model usage, including retrieved content. See [OpenAI pricing](https://developers.openai.com/api/docs/pricing).
+The first request can use the member’s configured context. The search request uses separate public keywords. Filtering is imperfect, so keep sensitive details out of questions. A sourced answer requires a completed search and HTTPS citations. Check the linked pages for changes.
+
+Search requires an official OpenAI GPT-6.3 Astra primary connection with automatic USD pricing and no monthly cap. A fact check can use two model requests and one search. The estimated USD 0.01 tool fee is in addition to model usage, including retrieved content. See [OpenAI pricing](https://developers.openai.com/api/docs/pricing).
 
 ## Scope
 
-Use your own authorized API or local model. Providers include OpenAI Responses, DeepSeek, Kimi China, HTTPS-compatible APIs and local Chat Completions servers. API charges, availability and permitted uses depend on the provider. No credentials or subscriptions are included. Version 0.4.0 was tested using offline fixtures, local endpoints and one public model lookup. Live pairing and paid inference need verification in your own environment.
+Use your own authorized API or local model. Providers include OpenAI Responses, DeepSeek, Kimi China, HTTPS-compatible APIs and local Chat Completions servers. API charges, availability and permitted uses depend on the provider. No credentials or subscriptions are included. Version 0.5.0 was tested using offline fixtures, local endpoints and simulated search responses. Live pairing and paid inference need verification in your own environment.
 
 The management server listens on loopback only. Real data is kept under `%LOCALAPPDATA%\FamilyWechatAssistant\Standalone` with sensitive fields protected using Windows DPAPI. The Windows user managing the PC can view and edit long-term memory. Prompts, approved context and enabled media may be sent to the selected provider. Read [Security and privacy](SECURITY.md) before inviting anyone.
 

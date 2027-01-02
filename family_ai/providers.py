@@ -11,7 +11,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-from . import public_search
+from . import public_search, auto_search
 
 EFFORTS = dict(
     auto="跟随模型",
@@ -178,6 +178,9 @@ def profile(data, old, host=False):
         images=data.get("images") is True,
         voice=data.get("voice") is True,
         web=data.get("web") is True and p in ("openai", "sponsor"),
+        webAuto=data.get("webAuto") is True
+        and data.get("web") is True
+        and p in ("openai", "sponsor"),
     )
 
 
@@ -495,8 +498,59 @@ class ModelClient:
             raise Failure("format")
         return sorted(names)[:600]
 
+    def decide(self, cfg, text, turns):
+        if not (
+            cfg.get("web")
+            and cfg.get("webAuto")
+            and public_search.supported(cfg)
+            and auto_search.allowed(text)
+        ) or cfg.get("_limit"):
+            raise Failure("unsupported")
+        method, body = make_body(cfg, text, turns)
+        body.update(
+            tools=[auto_search.TOOL],
+            tool_choice="auto",
+            parallel_tool_calls=False,
+            instructions=body["instructions"].replace("本次没有实时检索结果，", "未调用工具时，")
+            + "\n"
+            + auto_search.GUIDE,
+        )
+        obj = self._call(cfg, method, body)
+        usage = obj.get("usage")
+        if obj.get("error"):
+            raise Failure(error_code(200, obj), usage)
+        if obj.get("status") != "completed" or not isinstance(obj.get("output"), list):
+            raise Failure("format", usage)
+        items = [v for v in obj["output"] if isinstance(v, dict)]
+        calls = [v for v in items if v.get("type") == "function_call"]
+        if calls:
+            proposal = (
+                auto_search.propose(calls[0], cfg, turns)
+                if len(calls) == 1
+                else auto_search.UNVERIFIED
+            )
+            return proposal, Usage(usage)
+        try:
+            answer = "".join(
+                v["text"]
+                for i in items
+                if i.get("type") == "message"
+                for v in i["content"]
+                if v.get("type") == "output_text"
+            ).strip()
+        except (KeyError, TypeError, AttributeError):
+            raise Failure("format", usage) from None
+        if not answer or len(answer) > 12000:
+            raise Failure("format", usage)
+        return auto_search.plain(answer), Usage(usage)
+
     def search(self, cfg, query):
-        if not cfg.get("web") or not public_search.supported(cfg) or cfg.get("_limit"):
+        if (
+            not cfg.get("web")
+            or not public_search.supported(cfg)
+            or cfg.get("_limit")
+            or (getattr(query, "general", False) and not cfg.get("webAuto"))
+        ):
             raise Failure("unsupported")
         body = public_search.build(cfg, query)
         response = self._call(cfg, "responses", body, timeout=45)

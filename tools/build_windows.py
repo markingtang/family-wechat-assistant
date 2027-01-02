@@ -34,6 +34,7 @@ FILES = [
     "family_ai/photos.py",
     "family_ai/providers.py",
     "family_ai/public_search.py",
+    "family_ai/auto_search.py",
     "family_ai/service.py",
     "family_ai/store.py",
     "family_ai/vault.py",

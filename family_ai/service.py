@@ -3,7 +3,7 @@
 import secrets
 import threading
 import time
-from . import photos, public_search
+from . import photos, public_search, auto_search
 from .instance import Lease
 from .providers import ModelClient, Failure, Problem, profile, make_body
 from .budget import BudgetBook, HOST, identity
@@ -316,6 +316,7 @@ class FamilyService:
                 "查看记忆",
             ):
                 local = "为了避免听错，请把这条记忆指令用文字再发一次。"
+        prior_calls = prior_tokens = 0
         if local is not None:
             text, answer, tokens = "", local, 0
         else:
@@ -323,15 +324,18 @@ class FamilyService:
             size = estimate_size(make_body(cfg, text, d["turns"], photo)[1])
 
             lookup = None
+            autonomous = False
             looked_up = False
             if (
                 cfg.get("web")
                 and public_search.supported(cfg)
                 and not photo
                 and event.get("single_public_input")
+                and auto_search.allowed(text)
             ):
                 history = [t[0] for t in d["turns"][-2:]] if cfg["remember"] else []
                 lookup = public_search.recent_question(text, history)
+                autonomous = cfg.get("webAuto", False)
 
             def generate(selected):
                 nonlocal looked_up
@@ -342,12 +346,27 @@ class FamilyService:
                     return answer or public_search.no_results(
                         lookup, not used.raw.get("web_search_calls")
                     ), used
+                if (
+                    not lookup
+                    and autonomous
+                    and selected.get("web")
+                    and selected.get("webAuto")
+                    and public_search.supported(selected)
+                ):
+                    return self.model.decide(selected, text, d["turns"])
                 return self.model.generate(selected, text, d["turns"], photo)
 
             try:
                 answer, tokens = self.budgets.answer(
                     person, cfg, size, generate, lambda: self.valid(person, gen), photo=bool(photo)
                 )
+                if isinstance(answer, public_search.Query):
+                    # Re-check member, budget and fallback before spending on a search.
+                    lookup = answer
+                    prior_calls, prior_tokens = 1, int(tokens)
+                    answer, tokens = self.budgets.answer(
+                        person, cfg, size, generate, lambda: self.valid(person, gen), output=1700
+                    )
             except Failure as exc:
                 if not looked_up or exc.code not in {
                     "offline",
@@ -363,7 +382,15 @@ class FamilyService:
             return
         parts = split_text(answer)
         if not self.store.plan(
-            person, gen, source, text, answer, parts, tokens, is_model=local is None
+            person,
+            gen,
+            source,
+            text,
+            answer,
+            parts,
+            prior_tokens + int(tokens),
+            is_model=local is None,
+            prior_calls=prior_calls,
         ):
             return
         for index, part in enumerate(parts):

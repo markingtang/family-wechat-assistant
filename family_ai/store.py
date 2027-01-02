@@ -187,6 +187,7 @@ class Store:
                 voice=cfg["voice"],
                 images=cfg["images"],
                 web=cfg.get("web", False),
+                webAuto=cfg.get("webAuto", False),
                 recent=len(d["turns"]),
             )
         return item
@@ -519,7 +520,9 @@ class Store:
             )
             c.execute("UPDATE people SET state=? WHERE id=?", (state, person))
 
-    def plan(self, person, gen, source, text, answer, parts, tokens, *, is_model=True):
+    def plan(
+        self, person, gen, source, text, answer, parts, tokens, *, is_model=True, prior_calls=0
+    ):
         with self.tx() as c:
             if not self.current(person, gen) or not parts or "".join(parts) != answer:
                 return False
@@ -533,7 +536,7 @@ class Store:
                 return False
             c.execute(
                 "UPDATE people SET calls=calls+?,tokens=tokens+? WHERE id=?",
-                (int(is_model), tokens, person),
+                (prior_calls + int(is_model), tokens, person),
             )
             return True
 

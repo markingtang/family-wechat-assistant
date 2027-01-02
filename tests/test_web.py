@@ -304,6 +304,9 @@ class IsolatedMember(unittest.TestCase):
         self.assertFalse(self.status()["exhausted"])
 
     def test_budget_cap_has_priority(self):
+        self.check_capped()
+
+    def check_capped(self):
         x = self.status()
         self.app.execute(
             dict(
@@ -319,3 +322,148 @@ class IsolatedMember(unittest.TestCase):
         )
         self.assertNotIn("tools", self.say("a", TEXT, 1))
         self.assertEqual(self.status()["spent"], "0.0028")
+
+    def enable_auto(self):
+        pid = self.people["a"]
+        current = self.store.detail(pid)
+        self.assertFalse(current["webAuto"])
+        self.store.save(pid, current["revision"], dict(CFG, name="visitor", webAuto=True))
+        d = self.store.detail(pid)
+        self.assertTrue(d["webAuto"])
+        self.store.manage(pid, d["revision"], "start")
+
+    def proposal(self, terms="Python 最新正式版本"):
+        return dict(
+            status="completed",
+            usage=USAGE,
+            output=[
+                dict(
+                    type="function_call",
+                    name="lookup_public_facts",
+                    arguments=json.dumps({"keywords": terms}),
+                )
+            ],
+        )
+
+    def test_any_topic_one_reply_two_metered_passes(self):
+        self.enable_auto()
+        self.http.side_effect = [self.proposal(), reply("以正式版为准。")]
+        req = self.say("a", "Python 现在是什么版本", 1)
+        first = self.http.call_args_list[0].args[2]
+        self.assertIn("private-only", first["instructions"])
+        self.assertEqual(first["tool_choice"], "auto")
+        self.assertFalse(first["parallel_tool_calls"])
+        self.assertEqual(first["tools"][0]["type"], "function")
+        self.assertEqual(req["input"], "Python 最新正式版本")
+        self.assertNotIn("private-only", str(req))
+        self.assertNotIn("visitor", str(req))
+        self.assertNotIn("楼层", req["instructions"])
+        self.assertEqual(req["tools"][0]["type"], "web_search")
+        self.assertIn(LINK, self.wx.sent[0][-1])
+        self.assertEqual(self.status()["spent"], "0.0156")
+        pid = self.people["a"]
+        self.assertEqual(self.store.detail(pid)["tokens"], 300)
+        self.assertEqual(self.store.detail(pid)["calls"], 2)
+        self.say("a", "Python 现在是什么版本", 1)
+        self.assertEqual(len(self.wx.sent), 1)
+        self.assertEqual(self.http.call_count, 2)
+        self.http.side_effect = self.route
+        self.assertNotIn("tools", self.say("b", "查公开版本", 2))
+
+    def test_auto_normal_answer_uses_one_request(self):
+        self.enable_auto()
+        self.http.side_effect = [dict(status="completed", **self.route(None, None, {}))]
+        self.say("a", "今天心情好", 1)
+        self.assertEqual(self.http.call_count, 1)
+        self.assertEqual(self.wx.sent[0][-1], "offline-style reply")
+        self.assertEqual(self.status()["spent"], "0.0028")
+
+    def test_auto_opt_out_precedes_both_paths(self):
+        self.enable_auto()
+        self.assertNotIn("tools", self.say("a", "不要联网，改写一段文字", 1))
+        self.assertNotIn("tools", self.say("a", "别上网查江畔广场有什么店", 2))
+
+    def test_unsafe_proposal_has_no_second_request(self):
+        self.enable_auto()
+        for i, term in enumerate(
+            ["visitor 名字", "private-only", "电话 12345678901", "https://example.org", "聊天记录"],
+            1,
+        ):
+            self.http.side_effect = [self.proposal(term)]
+            self.say("a", "你能查吗", i)
+            self.assertEqual(self.http.call_count, i)
+            self.assertNotIn(term, self.wx.sent[-1][-1])
+
+    def test_auto_requires_citations(self):
+        self.enable_auto()
+        bad = reply("缺少来源")
+        bad["output"][-1]["content"][0]["annotations"] = []
+        self.http.side_effect = [self.proposal(), bad]
+        self.say("a", "现在有哪些新功能", 1)
+        self.assertIn("无法核实", self.wx.sent[-1][-1])
+        self.assertNotIn("缺少来源", self.wx.sent[-1][-1])
+
+    def test_search_failure_keeps_decision_usage(self):
+        self.enable_auto()
+        self.http.side_effect = [self.proposal(), Failure("offline")]
+        self.say("a", "最新版本", 1)
+        self.assertEqual(self.http.call_count, 2)
+        self.assertEqual(len(self.wx.sent), 1)
+        self.assertEqual(self.store.detail(self.people["a"])["tokens"], 150)
+        self.assertFalse(self.status()["exhausted"])
+
+    def test_pause_during_decision_cancels_search(self):
+        self.enable_auto()
+
+        def interrupted(*a, **kw):
+            person = self.people["a"]
+            self.store.manage(person, self.store.detail(person)["revision"], "pause")
+            return self.proposal()
+
+        self.http.side_effect = interrupted
+        self.say("a", "近期活动", 1)
+        self.assertEqual(self.http.call_count, 1)
+        self.assertFalse(self.wx.sent)
+
+    def test_multiple_or_invalid_calls_never_reach_search(self):
+        self.enable_auto()
+        for i, key in enumerate(("bad_json", "multiple", "wrong_tool", "progress"), 1):
+            obj = self.proposal()
+            call = obj["output"][0]
+            if key == "bad_json":
+                call["arguments"] = "broken"
+            elif key == "multiple":
+                obj["output"].append(call.copy())
+            elif key == "wrong_tool":
+                call["name"] = "unsupported"
+            else:
+                call["status"] = "in_progress"
+            self.http.side_effect = [obj]
+            self.say("a", "求证", i)
+            self.assertEqual(self.http.call_count, i)
+            self.assertNotIn("lookup_public_facts", self.wx.sent[-1][-1])
+
+    def test_auto_fast_path_and_unverified_claim(self):
+        self.enable_auto()
+        body = self.say("a", TEXT, 1)
+        self.assertEqual(body["tools"][0]["type"], "web_search")
+        self.assertEqual(self.http.call_count, 1)
+        fake = self.route(None, None, {})
+        fake["status"] = "completed"
+        fake["output"][0]["content"][0]["text"] = "我刚刚上网查到了这个信息。"
+        self.http.side_effect = [fake]
+        self.say("a", "请核对", 2)
+        self.assertIn("没能核实", self.wx.sent[-1][-1])
+
+    def test_auto_not_inherited_or_forced(self):
+        self.assertFalse(profile(dict(CFG, web=False, webAuto=True), {}, True)["webAuto"])
+        self.assertFalse(profile(dict(CFG, webAuto="true"), {}, True)["webAuto"])
+        self.assertFalse(
+            profile(
+                dict(CFG, provider="local", base="http://127.0.0.1:11434/v1", webAuto=True),
+                {},
+                True,
+            )["webAuto"]
+        )
+        self.enable_auto()
+        self.check_capped()
